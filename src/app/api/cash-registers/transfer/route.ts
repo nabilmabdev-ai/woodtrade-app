@@ -2,9 +2,11 @@
 
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { CashMovementType, CashRegisterSessionStatus } from '@prisma/client';
-import { createServerClient } from '@supabase/ssr';
-import { cookies } from 'next/headers';
+import { CashMovementType, CashRegisterSessionStatus, Role } from '@prisma/client';
+import { authorize } from '@/lib/authorize';
+
+// Définir les rôles autorisés à effectuer des transferts inter-caisses.
+const ALLOWED_ROLES: Role[] = [Role.MANAGER, Role.ADMIN, Role.SUPER_ADMIN];
 
 interface TransferPayload {
   amount: number;
@@ -15,37 +17,14 @@ interface TransferPayload {
 
 /**
  * Gère la requête POST pour transférer des fonds d'une session de caisse active
- * vers une autre caisse ayant également une session active.
+ * vers une autre caisse (qui doit également avoir une session active).
  */
 export async function POST(request: Request) {
-    // CORRECT, ASYNCHRONOUS SUPABASE CLIENT
-    const supabase = createServerClient(
-        process.env.NEXT_PUBLIC_SUPABASE_URL!,
-        process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-        {
-          cookies: {
-            async get(name: string) {
-              const cookieStore = await cookies();
-              return cookieStore.get(name)?.value
-            },
-            async set(name: string, value: string, options) {
-              const cookieStore = await cookies();
-              cookieStore.set({ name, value, ...options });
-            },
-            async remove(name: string, options) {
-              const cookieStore = await cookies();
-              cookieStore.set({ name, value: '', ...options });
-            },
-          },
-        }
-    );
-  const { data: { session: authSession } } = await supabase.auth.getSession();
-
-  if (!authSession) {
-    return new NextResponse(JSON.stringify({ error: 'Non autorisé' }), { status: 401 });
-  }
-
   try {
+    // 1. Autoriser l'utilisateur qui effectue la requête.
+    const user = await authorize(ALLOWED_ROLES, 'POST /api/cash-registers/transfer');
+
+    // 2. Analyser et valider le corps de la requête.
     const body = (await request.json()) as TransferPayload;
     const { amount, reason, sourceSessionId, destinationRegisterId } = body;
 
@@ -53,19 +32,24 @@ export async function POST(request: Request) {
       return new NextResponse(JSON.stringify({ error: 'Données de transfert invalides ou incomplètes.' }), { status: 400 });
     }
 
+    // 3. Effectuer le transfert dans une transaction de base de données pour garantir l'atomicité.
     const result = await prisma.$transaction(async (tx) => {
+      // Trouver la session source pour s'assurer qu'elle est active.
       const sourceSession = await tx.cashRegisterSession.findUnique({
         where: { id: sourceSessionId },
+        include: { cashRegister: { select: { name: true } } } // Inclure le nom pour le log/la raison
       });
       if (!sourceSession || sourceSession.status !== CashRegisterSessionStatus.OPEN) {
         throw new Error('La session de caisse source est invalide ou déjà fermée.');
       }
 
+      // Trouver une session active pour la caisse de destination.
       const destinationSession = await tx.cashRegisterSession.findFirst({
         where: {
           cashRegisterId: destinationRegisterId,
           status: CashRegisterSessionStatus.OPEN,
         },
+        include: { cashRegister: { select: { name: true } } } // Inclure le nom pour le log/la raison
       });
       if (!destinationSession) {
         throw new Error("La caisse de destination n'a pas de session active. Impossible de recevoir les fonds.");
@@ -75,25 +59,25 @@ export async function POST(request: Request) {
         throw new Error('Impossible de transférer des fonds vers la même caisse.');
       }
       
-      // Créer le mouvement de sortie sur la session source
+      // Créer le mouvement sortant (retrait) de la session source.
       const withdrawalMovement = await tx.cashMovement.create({
         data: {
           sessionId: sourceSessionId,
-          userId: authSession.user.id,
-          amount: -amount,
+          userId: user.id, // Utiliser l'ID de l'utilisateur autorisé
+          amount: -amount, // Montant négatif pour un mouvement sortant
           type: CashMovementType.TRANSFER_OUT,
-          reason: `${reason} (vers caisse #${destinationSession.cashRegisterId.substring(0, 4)})`,
+          reason: `${reason} (vers ${destinationSession.cashRegister.name})`,
         },
       });
 
-      // Créer le mouvement d'entrée sur la session de destination
+      // Créer le mouvement entrant (dépôt) dans la session de destination.
       const depositMovement = await tx.cashMovement.create({
         data: {
           sessionId: destinationSession.id,
-          userId: authSession.user.id,
-          amount: amount,
+          userId: user.id,
+          amount: amount, // Montant positif pour un mouvement entrant
           type: CashMovementType.TRANSFER_IN,
-          reason: `${reason} (de caisse #${sourceSession.cashRegisterId.substring(0, 4)})`,
+          reason: `${reason} (de ${sourceSession.cashRegister.name})`,
         },
       });
 
@@ -103,9 +87,14 @@ export async function POST(request: Request) {
     return NextResponse.json({ success: true, ...result }, { status: 200 });
 
   } catch (error) {
+    if (error instanceof Error && (error.message === 'UNAUTHORIZED' || error.message === 'FORBIDDEN')) {
+      return new NextResponse(error.message, { status: error.message === 'UNAUTHORIZED' ? 401 : 403 });
+    }
+    
     console.error("Erreur lors du transfert de fonds entre caisses:", error);
     const errorMessage = error instanceof Error ? error.message : "Impossible de traiter la requête.";
     
+    // Renvoyer un statut 409 (Conflit) pour les échecs de logique métier spécifiques.
     if (errorMessage.includes("session") || errorMessage.includes("caisse")) {
         return new NextResponse(JSON.stringify({ error: errorMessage }), { status: 409 });
     }

@@ -78,13 +78,37 @@ export default function ReconciliationPage() {
     }
   }, [selectedSupplier]);
 
+  // --- MEMOIZED CALCULATIONS ---
+  const { totalSelectedInvoices, canReconcile, amountLeftOnPayment } = useMemo(() => {
+    const totalSelected = invoices
+      .filter(inv => selectedInvoiceIds.has(inv.id))
+      .reduce((sum, inv) => sum + inv.remainingDue, 0);
+    
+    const selectedPayment = payments.find(p => p.id === selectedPaymentId);
+    const canProceed = selectedPaymentId && selectedInvoiceIds.size > 0 && selectedPayment && selectedPayment.remainingAmount > 0;
+    const amountLeft = selectedPayment ? selectedPayment.remainingAmount - totalSelected : 0;
+
+    return { totalSelectedInvoices: totalSelected, canReconcile: canProceed, amountLeftOnPayment: amountLeft };
+  }, [invoices, selectedInvoiceIds, payments, selectedPaymentId]);
+
+
   // --- EVENT HANDLERS ---
-  const handleToggleInvoice = (invoiceId: string) => {
+  const handleToggleInvoice = (invoiceId: string, invoiceDue: number) => {
+    if (!selectedPaymentId) {
+      toast.error("Veuillez d'abord sélectionner un paiement.");
+      return;
+    }
+  
     setSelectedInvoiceIds(prev => {
       const newSet = new Set(prev);
       if (newSet.has(invoiceId)) {
         newSet.delete(invoiceId);
       } else {
+        // Check if adding this invoice would exceed the payment amount
+        if (invoiceDue > amountLeftOnPayment + 0.01) { // Add tolerance for floating point issues
+          toast.error("Le montant de la facture dépasse le solde disponible du paiement.");
+          return prev; // Return the original set without changes
+        }
         newSet.add(invoiceId);
       }
       return newSet;
@@ -120,18 +144,6 @@ export default function ReconciliationPage() {
     }).finally(() => setIsReconciling(false));
   };
   
-  // --- MEMOIZED CALCULATIONS ---
-  const { totalSelectedInvoices, canReconcile } = useMemo(() => {
-    const totalSelected = invoices
-      .filter(inv => selectedInvoiceIds.has(inv.id))
-      .reduce((sum, inv) => sum + inv.remainingDue, 0);
-    
-    const selectedPayment = payments.find(p => p.id === selectedPaymentId);
-    const canProceed = selectedPaymentId && selectedInvoiceIds.size > 0 && selectedPayment && selectedPayment.remainingAmount > 0;
-
-    return { totalSelectedInvoices: totalSelected, canReconcile: canProceed };
-  }, [invoices, selectedInvoiceIds, payments, selectedPaymentId]);
-
   // --- RENDER ---
   return (
     <main className="p-8">
@@ -152,7 +164,7 @@ export default function ReconciliationPage() {
           {/* PAYMENTS PANEL */}
           <div className="bg-white p-6 rounded-lg shadow-md">
             <h2 className="text-xl font-semibold mb-4">Paiements Disponibles</h2>
-            <div className="space-y-3">
+            <div className="space-y-3 max-h-96 overflow-y-auto pr-2">
               {payments.map(p => (
                 <div key={p.id} onClick={() => setSelectedPaymentId(p.id)}
                   className={`p-4 border rounded-lg cursor-pointer ${selectedPaymentId === p.id ? 'bg-blue-100 border-blue-400 ring-2 ring-blue-300' : 'bg-gray-50 hover:bg-gray-100'}`}>
@@ -170,16 +182,30 @@ export default function ReconciliationPage() {
           <div className="bg-white p-6 rounded-lg shadow-md">
             <h2 className="text-xl font-semibold mb-4">Factures Impayées</h2>
             <div className="space-y-2 max-h-96 overflow-y-auto pr-2">
-              {invoices.map(inv => (
-                <div key={inv.id} className="p-3 border rounded-md flex items-center">
-                  <input type="checkbox" checked={selectedInvoiceIds.has(inv.id)} onChange={() => handleToggleInvoice(inv.id)} className="h-5 w-5 rounded border-gray-300 text-blue-600 focus:ring-blue-500" />
-                  <div className="ml-4 flex-grow">
-                    <p className="font-medium">Facture #{inv.invoiceNumber || inv.id.substring(0, 8)}</p>
-                    <p className="text-sm text-gray-500">Échéance: {new Date(inv.dueDate).toLocaleDateString()}</p>
-                  </div>
-                  <p className="font-semibold">{inv.remainingDue.toFixed(2)} {CURRENCY_LABEL}</p>
-                </div>
-              ))}
+              {invoices.map(inv => {
+                const isSelected = selectedInvoiceIds.has(inv.id);
+                // An invoice can be selected if its due amount is less than or equal to what's left on the payment
+                const canBeSelected = inv.remainingDue <= amountLeftOnPayment + 0.01; // Add tolerance
+                const isDisabled = !isSelected && !canBeSelected;
+
+                return (
+                    <div key={inv.id} className={`p-3 border rounded-md flex items-center transition-opacity ${isDisabled ? 'opacity-50 cursor-not-allowed' : ''}`}>
+                      <input 
+                        type="checkbox" 
+                        checked={isSelected} 
+                        onChange={() => handleToggleInvoice(inv.id, inv.remainingDue)} 
+                        disabled={isDisabled || !selectedPaymentId}
+                        className="h-5 w-5 rounded border-gray-300 text-blue-600 focus:ring-blue-500 disabled:bg-gray-200"
+                        title={isDisabled ? "Le solde du paiement est insuffisant." : ""}
+                      />
+                      <div className="ml-4 flex-grow">
+                        <p className="font-medium">Facture #{inv.invoiceNumber || inv.id.substring(0, 8)}</p>
+                        <p className="text-sm text-gray-500">Échéance: {new Date(inv.dueDate).toLocaleDateString()}</p>
+                      </div>
+                      <p className="font-semibold">{inv.remainingDue.toFixed(2)} {CURRENCY_LABEL}</p>
+                    </div>
+                );
+              })}
               {invoices.length === 0 && <p className="text-sm text-gray-500">Aucune facture impayée.</p>}
             </div>
           </div>
@@ -187,8 +213,13 @@ export default function ReconciliationPage() {
           {/* ACTION FOOTER */}
           <div className="lg:col-span-2 mt-4 p-4 bg-gray-100 rounded-lg flex justify-between items-center">
             <div>
-              <span className="font-semibold">Total Factures Sélectionnées: </span>
+              <span className="font-semibold">Total Sélectionné: </span>
               <span className="text-xl font-bold ml-2">{totalSelectedInvoices.toFixed(2)} {CURRENCY_LABEL}</span>
+              {selectedPaymentId && (
+                <span className="ml-4 text-sm text-gray-600">
+                  (Solde restant sur paiement: <span className="font-semibold">{amountLeftOnPayment.toFixed(2)} {CURRENCY_LABEL}</span>)
+                </span>
+              )}
             </div>
             <button onClick={handleReconcile} disabled={!canReconcile || isReconciling}
               className="px-6 py-3 font-bold text-white bg-blue-600 rounded-md hover:bg-blue-700 disabled:bg-gray-400">

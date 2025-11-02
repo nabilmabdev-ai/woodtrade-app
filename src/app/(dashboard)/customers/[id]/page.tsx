@@ -12,13 +12,14 @@ import { CURRENCY_LABEL } from '@/lib/constants';
 import CustomerCreditNoteList from './CustomerCreditNoteList'; 
 import CustomerInvoiceList from './CustomerInvoiceList';
 import CustomerPaymentList from './CustomerPaymentList';
+import CustomerAccountStatement from './CustomerAccountStatement'; // --- [PHASE 2] NEW IMPORT ---
 
 // --- Interfaces & Types ---
 interface Contact { id: string; firstName: string; lastName: string; email: string | null; phone: string | null; }
 interface CompanyDetails { id: string; name: string; vat: string | null; category: string | null; contacts: Contact[]; }
 type ContactFormData = Omit<Contact, 'id'>;
 interface FinancialSummary { balance: number; availableCredit: number; overdueInvoiceCount: number; }
-type CustomerTab = 'invoices' | 'payments' | 'credit_notes' | 'details';
+type CustomerTab = 'account' | 'invoices' | 'payments' | 'credit_notes' | 'details';
 
 // --- UI Sub-Components ---
 const StatCard = ({ title, value, colorClass = 'text-gray-900' }: { title: string, value: string, colorClass?: string }) => (
@@ -139,7 +140,7 @@ export default function CustomerDetailPage() {
   const [financials, setFinancials] = useState<FinancialSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<CustomerTab>('invoices');
+  const [activeTab, setActiveTab] = useState<CustomerTab>('account');
   
   const [isContactModalOpen, setIsContactModalOpen] = useState(false);
   const [isQuickActionModalOpen, setIsQuickActionModalOpen] = useState(false);
@@ -207,10 +208,18 @@ export default function CustomerDetailPage() {
         </section>
 
         <div className="border-b border-gray-200 mb-6">
-            <nav className="-mb-px flex space-x-8"><TabButton label="Factures" activeTab={activeTab} tabName="invoices" setActiveTab={setActiveTab} /><TabButton label="Paiements" activeTab={activeTab} tabName="payments" setActiveTab={setActiveTab} /><TabButton label="Avoirs" activeTab={activeTab} tabName="credit_notes" setActiveTab={setActiveTab} /><TabButton label="Détails & Contacts" activeTab={activeTab} tabName="details" setActiveTab={setActiveTab} /></nav>
+                        {/* --- [PHASE 2] MODIFIED --- */}
+            <nav className="-mb-px flex space-x-8" aria-label="Tabs">
+                <TabButton label="Compte" activeTab={activeTab} tabName="account" setActiveTab={setActiveTab} />
+                <TabButton label="Factures" activeTab={activeTab} tabName="invoices" setActiveTab={setActiveTab} />
+                <TabButton label="Paiements" activeTab={activeTab} tabName="payments" setActiveTab={setActiveTab} />
+                <TabButton label="Avoirs" activeTab={activeTab} tabName="credit_notes" setActiveTab={setActiveTab} />
+                <TabButton label="Détails & Contacts" activeTab={activeTab} tabName="details" setActiveTab={setActiveTab} />
+            </nav>
         </div>
       
         <div className="mt-8">
+            {activeTab === 'account' && <CustomerAccountStatement companyId={company.id} />}
             {activeTab === 'invoices' && <CustomerInvoiceList companyId={company.id} />}
             {activeTab === 'payments' && <CustomerPaymentList companyId={company.id} />}
             {activeTab === 'credit_notes' && <CustomerCreditNoteList companyId={company.id} />}

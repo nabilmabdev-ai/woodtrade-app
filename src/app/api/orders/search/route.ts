@@ -2,10 +2,11 @@
 
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
+import { OrderStatus } from '@prisma/client';
 
 /**
  * Gère la recherche de commandes éligibles pour un retour.
- * Pour être éligible, une commande doit avoir le statut "DELIVERED".
+ * Pour être éligible, une commande doit avoir le statut "DELIVERED" et une facture associée.
  */
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
@@ -26,12 +27,19 @@ export async function GET(request: Request) {
           mode: 'insensitive',
         },
         // Condition cruciale : seules les commandes déjà livrées peuvent être retournées.
-        status: 'DELIVERED', 
+        status: OrderStatus.DELIVERED,
+        // Condition supplémentaire : la commande doit avoir au moins une facture.
+        invoices: {
+          some: {}
+        }
       },
       // On inclut toutes les données nécessaires pour que l'interface puisse
       // afficher les détails de la commande et de ses articles.
       include: {
         company: true,
+        invoices: {
+          select: { id: true } // On a juste besoin de l'ID de la facture pour le traitement
+        },
         lines: {
           include: {
             productVariant: {

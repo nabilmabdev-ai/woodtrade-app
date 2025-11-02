@@ -54,7 +54,10 @@ export default function InventoryPage() {
     return <p className="p-8 text-center">Chargement...</p>;
   }
 
-  if (!permissions.canManageWarehouse(userRole)) {
+  // --- ✅ FIX APPLIED HERE ---
+  // The page visibility check now correctly uses `canViewWarehouse` instead of the more restrictive `canManageWarehouse`.
+  // This allows roles like ACCOUNTANT (if added in the future) to view the page without being able to modify it.
+  if (!permissions.canViewWarehouse(userRole)) {
     return (
       <main className="p-8 text-center">
         <h1 className="text-2xl font-bold text-red-600">Accès non autorisé</h1>
@@ -70,6 +73,7 @@ export default function InventoryPage() {
     <main className="p-8">
       <div className="flex justify-between items-center mb-6">
         <h1 className="text-3xl font-bold">Gestion de l&apos;Inventaire</h1>
+        {/* This button's visibility correctly remains tied to the `canManageWarehouse` permission. */}
         {userRole && permissions.canManageWarehouse(userRole) && (
           <Link
             href="/inventory/adjust"

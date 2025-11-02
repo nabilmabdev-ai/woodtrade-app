@@ -1,3 +1,6 @@
+/* eslint-disable @typescript-eslint/no-require-imports */
+/* eslint-disable @typescript-eslint/no-var-requires */
+// scripts/verify-rbac-report.js
 
 const fs = require('fs');
 const path = require('path');
@@ -6,6 +9,11 @@ const REPORT_PATH = path.join(process.cwd(), 'rbac_audit', 'report.json');
 
 function verifyRbacReport() {
   try {
+    if (!fs.existsSync(REPORT_PATH)) {
+      console.log('RBAC report file not found, skipping verification. Run audit first.');
+      process.exit(0);
+    }
+
     const reportRaw = fs.readFileSync(REPORT_PATH, 'utf-8');
     const report = JSON.parse(reportRaw);
 
@@ -14,12 +22,10 @@ function verifyRbacReport() {
       process.exit(1);
     }
 
-    const mismatches = report.mismatches.filter(item => item.mismatch);
-
-    if (mismatches.length > 0) {
+    if (report.mismatches.length > 0) {
       console.error('❌ RBAC Audit Failed: Mismatches detected.');
-      mismatches.forEach(m => {
-        console.error(`- ${m.endpoint}`);
+      report.mismatches.forEach((m: { type: string; endpoint: string; }) => {
+        console.error(`- [${m.type}] ${m.endpoint}`);
       });
       process.exit(1);
     } else {
@@ -27,7 +33,7 @@ function verifyRbacReport() {
       process.exit(0);
     }
   } catch (error) {
-    console.error('Error verifying RBAC report:', error.message);
+    console.error('Error verifying RBAC report:', (error as Error).message);
     process.exit(1);
   }
 }

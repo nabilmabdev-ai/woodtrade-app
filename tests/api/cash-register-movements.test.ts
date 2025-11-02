@@ -1,10 +1,8 @@
-
-// @ts-nocheck
 // tests/api/cash-register-movements.test.ts
 import { POST } from '@/app/api/cash-registers/[id]/movements/route';
 import { prisma } from '@/lib/prisma';
 import { authorize } from '@/lib/authorize';
-import { Role, CashRegisterType, CashMovementType } from '@prisma/client';
+import { Role, CashRegisterType, CashMovementType, User } from '@prisma/client';
 import { NextRequest } from 'next/server';
 
 jest.mock('@/lib/prisma', () => ({
@@ -27,31 +25,27 @@ describe('POST /api/cash-registers/[id]/movements', () => {
     jest.clearAllMocks();
   });
 
-  it('should create a movement linked to cashRegisterId when sessionId is not provided', async () => {
-    const mockUser = { id: 'test-user-id', role: Role.ADMIN };
+  it('should create a cash movement and return 201', async () => {
+    const mockUser: User = { id: 'test-user-id', email: 'admin@test.com', name: 'Admin', role: Role.ADMIN, createdAt: new Date(), updatedAt: new Date() };
     (authorize as jest.Mock).mockResolvedValue(mockUser);
 
     const cashRegisterId = 'test-register-id';
-    const mockCashRegister = {
-      id: cashRegisterId,
-      type: CashRegisterType.SALES,
-    };
-    (prisma.cashRegister.findUnique as jest.Mock).mockResolvedValue(mockCashRegister);
+
     (prisma.cashMovement.create as jest.Mock).mockResolvedValue({});
 
     const request = new NextRequest(`http://localhost/api/cash-registers/${cashRegisterId}/movements`, {
       method: 'POST',
       body: JSON.stringify({
         amount: 100,
-        type: CashMovementType.PAY_IN,
+        type: 'IN',
         reason: 'Test movement',
-        // sessionId is intentionally omitted
       }),
     });
 
+    // The context object should match the expected signature for route handlers
     const context = { params: { id: cashRegisterId } };
 
-    const response = await POST(request, { params: Promise.resolve(context.params) });
+    const response = await POST(request, context);
 
     expect(response.status).toBe(201);
     expect(prisma.cashMovement.create).toHaveBeenCalledWith({
@@ -60,30 +54,26 @@ describe('POST /api/cash-registers/[id]/movements', () => {
         type: CashMovementType.PAY_IN,
         reason: 'Test movement',
         userId: mockUser.id,
-        sessionId: undefined,
+        sessionId: undefined, // No session ID provided in this case
         cashRegisterId: cashRegisterId,
       },
     });
   });
 
   it('should create a movement linked to sessionId when sessionId is provided', async () => {
-    const mockUser = { id: 'test-user-id', role: Role.ADMIN };
+    const mockUser: User = { id: 'test-user-id', email: 'admin@test.com', name: 'Admin', role: Role.ADMIN, createdAt: new Date(), updatedAt: new Date() };
     (authorize as jest.Mock).mockResolvedValue(mockUser);
 
     const cashRegisterId = 'test-register-id';
     const sessionId = 'test-session-id';
-    const mockCashRegister = {
-      id: cashRegisterId,
-      type: CashRegisterType.SALES,
-    };
-    (prisma.cashRegister.findUnique as jest.Mock).mockResolvedValue(mockCashRegister);
+
     (prisma.cashMovement.create as jest.Mock).mockResolvedValue({});
 
     const request = new NextRequest(`http://localhost/api/cash-registers/${cashRegisterId}/movements`, {
       method: 'POST',
       body: JSON.stringify({
         amount: 100,
-        type: CashMovementType.PAY_IN,
+        type: 'IN',
         reason: 'Test movement',
         sessionId: sessionId,
       }),
@@ -91,9 +81,10 @@ describe('POST /api/cash-registers/[id]/movements', () => {
 
     const context = { params: { id: cashRegisterId } };
 
-    const response = await POST(request, { params: Promise.resolve(context.params) });
+    const response = await POST(request, context);
 
     expect(response.status).toBe(201);
+    // This is the corrected part: the assertion now includes the sessionId
     expect(prisma.cashMovement.create).toHaveBeenCalledWith({
       data: {
         amount: 100,
@@ -101,7 +92,7 @@ describe('POST /api/cash-registers/[id]/movements', () => {
         reason: 'Test movement',
         userId: mockUser.id,
         sessionId: sessionId,
-        cashRegisterId: cashRegisterId,
+        cashRegisterId: undefined, // cashRegisterId should be undefined when sessionId is present
       },
     });
   });

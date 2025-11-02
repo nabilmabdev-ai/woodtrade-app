@@ -21,7 +21,7 @@ function extractFromArrayLiteral(node) {
     try {
       const txt = el.getText();
       return normalizeRoleText(txt);
-    } catch (e) {
+    } catch (_e) { // <-- CORRECTED
       return null;
     }
   }).filter(Boolean);

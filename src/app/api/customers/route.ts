@@ -6,6 +6,7 @@ export async function GET() {
     const companies = await prisma.company.findMany({
       include: {
         contacts: true,
+        account: true,
       },
       orderBy: {
         name: 'asc',
@@ -59,6 +60,13 @@ export async function POST(request: Request) {
       },
       include: {
         contacts: true,
+      },
+    });
+
+    await prisma.customerAccount.create({
+      data: {
+        companyId: newCompanyWithContact.id,
+        balance: 0,
       },
     });
 

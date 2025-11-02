@@ -1,13 +1,16 @@
-// --- Content for: src/app/(dashboard)/products/ProductList.tsx ---
+// app/(dashboard)/products/ProductList.tsx
 
+import Link from 'next/link';
+
+// --- [PHASE 3] UPDATED Interface ---
 interface Product {
   id: string;
   sku: string;
   name: string;
   description: string | null;
-  // --- LIGNES AJOUTÉES ---
   family: string | null;
   collection: string | null;
+  seasonTag: string | null; // <-- ADDED
 }
 
 interface ProductListProps {
@@ -24,10 +27,11 @@ export default function ProductList({ products }: ProductListProps) {
             <tr>
               <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">SKU</th>
               <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Nom</th>
-              {/* --- LIGNES AJOUTÉES --- */}
               <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Famille</th>
               <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Collection</th>
-              <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Description</th>
+              {/* --- [PHASE 3] NEW COLUMN --- */}
+              <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Saison/Tag</th>
+              <th className="px-6 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Actions</th>
             </tr>
           </thead>
           <tbody className="bg-white divide-y divide-gray-200">
@@ -36,16 +40,21 @@ export default function ProductList({ products }: ProductListProps) {
                 <tr key={product.id}>
                   <td className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">{product.sku}</td>
                   <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">{product.name}</td>
-                  {/* --- LIGNES AJOUTÉES --- */}
                   <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">{product.family || 'N/A'}</td>
                   <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">{product.collection || 'N/A'}</td>
-                  <td className="px-6 py-4 text-sm text-gray-500 truncate">{product.description || 'N/A'}</td>
+                  {/* --- [PHASE 3] NEW CELL --- */}
+                  <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">{product.seasonTag || 'N/A'}</td>
+                  <td className="px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
+                    <Link href={`/products/${product.id}`} className="text-indigo-600 hover:text-indigo-900">
+                      Gérer
+                    </Link>
+                  </td>
                 </tr>
               ))
             ) : (
               <tr>
-                {/* --- LIGNE MODIFIÉE --- */}
-                <td colSpan={5} className="px-6 py-4 text-center text-sm text-gray-500">Aucun produit trouvé.</td>
+                {/* --- [PHASE 3] ColSpan updated --- */}
+                <td colSpan={6} className="px-6 py-4 text-center text-sm text-gray-500">Aucun produit trouvé.</td>
               </tr>
             )}
           </tbody>

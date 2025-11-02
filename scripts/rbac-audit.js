@@ -1,3 +1,5 @@
+/* eslint-disable @typescript-eslint/no-require-imports */
+/* eslint-disable @typescript-eslint/no-var-requires */
 // scripts/rbac-audit.js
 const fs = require('fs');
 const path = require('path');

@@ -120,7 +120,7 @@ export default function ManageRegisterPage() {
     try {
       const [registerRes, allRegistersRes] = await Promise.all([
         fetch(`/api/cash-registers/${cashRegisterId}`),
-        fetch(`/api/cash-registers`)
+        fetch('/api/cash-registers?limit=100') // Fetch all registers for the transfer modal
       ]);
 
       if (!registerRes.ok) throw new Error('Register not found.');
@@ -187,17 +187,16 @@ export default function ManageRegisterPage() {
   // Fetch movements when filters change
   useEffect(() => {
     const handler = setTimeout(() => {
-      fetchMovements(true);
+        if(cashRegisterId) fetchMovements(true);
     }, 300);
     return () => clearTimeout(handler);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchQuery, dateFrom, dateTo]);
+  }, [searchQuery, dateFrom, dateTo, cashRegisterId]);
 
 
   // --- API HANDLERS ---
   const handleOpenSession = async (openingBalance: number) => {
     setIsSubmitting(true);
-    // ✅ BUG FIX: Corrected the API endpoint from /open-session to the root sessions endpoint.
     const promise = fetch(`/api/cash-register-sessions`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -213,7 +212,6 @@ export default function ManageRegisterPage() {
   
   const handleCloseSession = async (payload: { closingBalance: number; createAdjustment: boolean }) => {
     setIsSubmitting(true);
-     // ✅ BUG FIX: Corrected the API endpoint to match the file-based routing convention.
      const promise = fetch(`/api/cash-register-sessions/${register?.session?.id}/close`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -246,11 +244,26 @@ export default function ManageRegisterPage() {
     }).finally(() => setIsSubmitting(false));
   };
   
+  // --- ✅ BUG FIX APPLIED HERE ---
+  // The handleTransfer function now sends the correct payload to the correct API endpoint.
   const handleTransfer = async (payload: TransferSubmitPayload) => {
+    if (!register?.session?.id) {
+        toast.error("Aucune session active sur cette caisse. Transfert impossible.");
+        return;
+    }
+
     setIsSubmitting(true);
-    // Pass the source register ID in the body for the API route
-    const transferPayload = { ...payload, sourceRegisterId: cashRegisterId };
-    const promise = fetch(`/api/cash-registers/${cashRegisterId}/transfer`, {
+    
+    // Construct the correct payload for the API
+    const transferPayload = {
+        amount: payload.amount,
+        reason: payload.reason,
+        sourceSessionId: register.session.id, // Use the active session ID
+        destinationRegisterId: payload.destinationId, // Match the API expectation
+    };
+    
+    // Use the correct, non-parameterized API endpoint
+    const promise = fetch(`/api/cash-registers/transfer`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(transferPayload),
@@ -282,7 +295,7 @@ export default function ManageRegisterPage() {
             </div>
             <div className="mt-6 pt-4 border-t border-gray-200 flex flex-wrap gap-3">
                 <button onClick={() => setIsAddMovementModalOpen(true)} className="flex items-center gap-2 px-4 py-2 font-semibold text-white bg-blue-600 rounded-md hover:bg-blue-700"><Plus className="h-5 w-5" /> Ajouter Mouvement</button>
-                <button onClick={() => setIsTransferModalOpen(true)} className="flex items-center gap-2 px-4 py-2 font-semibold text-gray-700 bg-gray-100 rounded-md hover:bg-gray-200"><ArrowRightLeft className="h-5 w-5" /> Transférer</button>
+                <button onClick={() => setIsTransferModalOpen(true)} disabled={!isSessionOpen} title={!isSessionOpen ? "Une session doit être ouverte pour transférer" : "Transférer des fonds"} className="flex items-center gap-2 px-4 py-2 font-semibold text-gray-700 bg-gray-100 rounded-md hover:bg-gray-200 disabled:bg-gray-200 disabled:cursor-not-allowed"><ArrowRightLeft className="h-5 w-5" /> Transférer</button>
                 {!isExpenseRegister && (isSessionOpen ? (<button onClick={() => setIsCloseSessionModalOpen(true)} className="flex items-center gap-2 px-4 py-2 font-semibold text-white bg-red-600 rounded-md hover:bg-red-700 ml-auto"><Lock className="h-5 w-5" /> Fermer la Session</button>) : (<button onClick={() => setIsOpenSessionModalOpen(true)} className="flex items-center gap-2 px-4 py-2 font-semibold text-white bg-green-600 rounded-md hover:bg-green-700 ml-auto"><Unlock className="h-5 w-5" /> Ouvrir la Session</button>))}
             </div>
         </div>

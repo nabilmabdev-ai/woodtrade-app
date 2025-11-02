@@ -63,6 +63,9 @@ export async function GET(request: Request) {
     for (const line of orderLines) {
       uniqueOrderIds.add(line.orderId);
       const { productVariant } = line;
+
+      if (!productVariant) { continue; } // <-- ADD THIS LINE
+
       const productId = productVariant.id;
       const existing = productSummary.get(productId);
 

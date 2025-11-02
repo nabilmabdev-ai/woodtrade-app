@@ -5,32 +5,45 @@ import { prisma } from '@/lib/prisma';
 
 /**
  * Gère la requête GET pour récupérer l'état actuel de tout l'inventaire.
+ * --- CORRECTED LOGIC ---
+ * This now fetches from ProductVariant and reshapes the data to match the
+ * expected frontend structure, effectively acting as an adapter.
  */
 export async function GET() {
   try {
-    const inventoryState = await prisma.inventory.findMany({
-      // Nous incluons les informations du produit pour chaque ligne de stock
-      // afin de pouvoir afficher des détails utiles comme le nom du produit.
+    // Query the ProductVariant model, which holds the 'stock' information.
+    const productVariants = await prisma.productVariant.findMany({
       include: {
-        productVariant: {
-          include: {
-            product: {
-              select: {
-                name: true,
-                sku: true,
-              },
-            },
+        product: {
+          select: {
+            name: true,
+            sku: true,
           },
         },
       },
       orderBy: {
-        productVariant: {
-          product: {
-            name: 'asc',
-          },
+        product: {
+          name: 'asc',
         },
       },
     });
+
+    // Reshape the data to match the 'InventoryItem' interface expected by the frontend page.
+    const inventoryState = productVariants.map(variant => ({
+      id: variant.id, // Use the variant ID as the unique key for the list
+      quantity: variant.stock, // Map the 'stock' field to 'quantity'
+      location: null, // These fields no longer exist in this model, so we return null
+      lotNumber: null,
+      productVariant: { // Reconstruct the nested object
+        id: variant.id,
+        unit: variant.unit,
+        product: {
+          name: variant.product.name,
+          sku: variant.product.sku,
+        },
+      },
+    }));
+
 
     return NextResponse.json(inventoryState);
 

@@ -1,17 +1,17 @@
 {
-  "name": "woodtrade-app",
+  "name": "Fashion-shop-app",
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "next dev",
-    "build": "next build --turbopack", 
+    "dev": "dotenv -e .env.local -- next dev",
+    "build": "next build --turbopack",
     "start": "next start",
     "lint": "eslint",
     "test": "jest",
     "test:rbac": "node scripts/rbac-audit.js"
   },
   "prisma": {
-    "seed": "ts-node prisma/seed.ts"
+    "seed": "ts-node --project tsconfig.seed.json prisma/seed.ts"
   },
   "dependencies": {
     "@headlessui/react": "^2.2.9",
@@ -21,6 +21,7 @@
     "@supabase/auth-ui-shared": "^0.1.8",
     "@supabase/ssr": "^0.7.0",
     "@supabase/supabase-js": "^2.58.0",
+    "csv-parser": "^3.2.0",
     "dotenv-cli": "^10.0.0",
     "lucide-react": "^0.544.0",
     "next": "15.5.4",
@@ -28,7 +29,9 @@
     "react": "19.1.0",
     "react-dom": "19.1.0",
     "react-hot-toast": "^2.6.0",
-    "use-debounce": "^10.0.6"
+    "recharts": "^3.3.0",
+    "use-debounce": "^10.0.6",
+    "zod": "^4.1.12"
   },
   "devDependencies": {
     "@eslint/eslintrc": "^3",
@@ -41,6 +44,7 @@
     "eslint-config-next": "15.5.4",
     "jest": "^30.2.0",
     "prisma": "^6.16.2",
+    "supabase": "^2.54.11",
     "tailwindcss": "^4",
     "ts-jest": "^29.4.5",
     "ts-morph": "^27.0.2",

@@ -6,7 +6,7 @@ import withPWA from 'next-pwa';
 // Define the PWA configuration
 const pwaConfig = withPWA({
   dest: 'public',
-  register: false,      // Your setting for manual registration
+  register: true,      // Your setting for manual registration
   skipWaiting: true,
   disable: process.env.NODE_ENV === 'development', // Recommended to disable PWA in dev mode
 });

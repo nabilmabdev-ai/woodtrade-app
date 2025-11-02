@@ -1,73 +1,63 @@
-
 // src/app/api/dashboard/stats/route.ts
 
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 
-/**
- * Gère la requête GET pour récupérer les statistiques aggrégées pour le tableau de bord.
- */
 export async function GET() {
   try {
-    // --- 1. Calculer les statistiques de ventes (7 derniers jours) ---
+    // --- 1. Sales stats (unchanged) ---
     const sevenDaysAgo = new Date();
     sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7);
 
     const salesStats = await prisma.invoice.aggregate({
       where: {
-        issueDate: {
-          gte: sevenDaysAgo, // gte = greater than or equal to
-        },
-        status: 'PAID', // On ne compte que les factures payées
+        issueDate: { gte: sevenDaysAgo },
+        status: 'PAID',
       },
-      _sum: {
-        total: true, // Somme du chiffre d'affaires
-      },
-      _count: {
-        id: true, // Nombre de factures (ventes)
-      },
+      _sum: { total: true },
+      _count: { id: true },
     });
 
-    // --- 2. Récupérer les produits en stock bas (moins de 10 unités) ---
+    // --- 2. Low stock products (CORRECTED) ---
+    // The model is 'ProductVariant', and the field is 'stock'.
     const lowStockThreshold = 10;
-    const lowStockProducts = await prisma.inventory.findMany({
-      where: {
-        quantity: {
-          lt: lowStockThreshold, // lt = less than
-        },
-      },
-      include: {
-        productVariant: {
-          include: {
-            product: true,
-          },
-        },
-      },
-      orderBy: {
-        quantity: 'asc', // Les plus bas en premier
-      },
-      take: 5, // On n'affiche que les 5 plus critiques
-    });
-
-    // --- 3. Récupérer les produits les plus vendus (Top 5) ---
-    const topSellingProducts = await prisma.orderLine.groupBy({
-      by: ['productVariantId'],
-      _sum: {
-        quantity: true,
-      },
-      orderBy: {
-        _sum: {
-          quantity: 'desc',
-        },
-      },
+    const lowStockVariants = await prisma.productVariant.findMany({
+      where: { stock: { lt: lowStockThreshold } }, // Query the 'stock' field on the variant
+      include: { product: true }, // Include the parent product details
+      orderBy: { stock: 'asc' },
       take: 5,
     });
 
-    // On doit faire une deuxième requête pour obtenir les noms des produits
+    // Reshape the data to match the structure the frontend page expects.
+    const lowStockProducts = lowStockVariants.map(variant => ({
+        quantity: variant.stock, // Map the 'stock' field to 'quantity'
+        productVariant: {         // Recreate the nested 'productVariant' object
+            product: {
+                name: variant.product.name
+            }
+        }
+    }));
+
+
+    // --- 3. Top selling products (unchanged from your file) ---
+    const topSellingProducts = await prisma.orderLine.groupBy({
+      by: ['productVariantId'],
+      _sum: { quantity: true },
+      where: {
+        productVariantId: {
+          not: null,
+        },
+      },
+      orderBy: { _sum: { quantity: 'desc' } },
+      take: 5,
+    });
+
+    const topProductVariantIds = topSellingProducts.map(p => p.productVariantId as string);
+
     const topProductsDetails = await prisma.productVariant.findMany({
         where: {
             id: {
-                in: topSellingProducts.map(p => p.productVariantId)
+                in: topProductVariantIds,
             }
         },
         include: {
@@ -75,7 +65,6 @@ export async function GET() {
         }
     });
 
-    // On fusionne les résultats des deux requêtes
     const topProductsWithNames = topSellingProducts.map(p => {
         const details = topProductsDetails.find(d => d.id === p.productVariantId);
         return {
@@ -84,14 +73,13 @@ export async function GET() {
         }
     });
 
-
-    // --- On combine tout dans une seule réponse ---
+    // --- Combine and respond (unchanged) ---
     const response = {
       salesLast7Days: {
         revenue: salesStats._sum.total || 0,
         count: salesStats._count.id || 0,
       },
-      lowStockProducts,
+      lowStockProducts, // Use the correctly shaped data
       topSellingProducts: topProductsWithNames,
     };
 

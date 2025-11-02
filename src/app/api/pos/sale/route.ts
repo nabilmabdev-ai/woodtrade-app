@@ -2,120 +2,228 @@
 
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { CURRENCY_LABEL } from '@/lib/constants';
+import { authorize } from '@/lib/authorize';
+import { Role, OrderStatus, InvoiceStatus, PaymentStatus, InventoryMovementType, CustomerAccountTransactionType } from '@prisma/client';
 
-interface CartItem {
-  variantId: string;
+// Define the roles authorized to perform a sale at the POS.
+const ALLOWED_ROLES: Role[] = [Role.CASHIER, Role.ADMIN, Role.SUPER_ADMIN, Role.MANAGER];
+
+// --- Type Definitions for the incoming sale payload ---
+
+interface CartItemPayload {
+  variantId?: string;       // For standard SKU-based products
+  productGroupId?: string;  // For batch-managed products
+  brand?: string;
+  priceBracketId?: string;
+  overrideReason?: string;
+  productName: string;      // Used for error messages
   quantity: number;
   unitPrice: number;
   discount: number;
 }
 
-interface PaymentInput {
+interface PaymentPayload {
   method: 'CASH' | 'CARD' | 'TRANSFER';
   amount: number;
 }
 
+interface SalePayload {
+  cart: CartItemPayload[];
+  companyId: string;
+  contactId: string;
+  payments: PaymentPayload[]; // Will be empty for credit sales
+  isCreditSale: boolean;      // Flag to determine sale type
+  cashRegisterSessionId: string;
+}
+
 /**
- * Gère la requête POST pour finaliser una vente depuis le POS.
- *
- * ✅ CORRECTION CRITIQUE APPLIQUÉE :
- * Le champ `companyId` est maintenant correctement ajouté lors de la création
- * des enregistrements de paiement, résolvant une erreur de contrainte de base de données
- * qui faisait échouer toutes les transactions.
+ * Handles the POST request to create a new Point of Sale transaction.
  */
 export async function POST(request: Request) {
   try {
-    const body = await request.json();
-    const { cart, companyId, contactId, userId, payments, cashRegisterSessionId } = body as {
-      cart: CartItem[];
-      companyId: string;
-      contactId: string;
-      userId: string;
-      payments: PaymentInput[];
-      cashRegisterSessionId: string;
-    };
+    const user = await authorize(ALLOWED_ROLES, 'POST /api/pos/sale');
+    const body: SalePayload = await request.json();
 
-    if (!cart || cart.length === 0 || !companyId || !contactId || !userId || !payments || payments.length === 0) {
+    const { cart, companyId, contactId, payments, cashRegisterSessionId, isCreditSale } = body;
+
+    if (!companyId || !contactId || !cart || cart.length === 0 || !payments || !cashRegisterSessionId) {
       return new NextResponse(JSON.stringify({ error: 'Données de vente incomplètes.' }), { status: 400 });
     }
 
-    const subtotal = cart.reduce((acc, item) => acc + item.unitPrice * item.quantity, 0);
-    const totalDiscount = cart.reduce((acc, item) => acc + item.discount, 0);
-    const grandTotal = subtotal - totalDiscount;
-    const totalPaid = payments.reduce((acc, p) => acc + p.amount, 0);
+    const newOrder = await prisma.$transaction(async (tx) => {
+      const subtotal = cart.reduce((acc, item) => acc + item.quantity * item.unitPrice, 0);
+      const totalDiscount = cart.reduce((acc, item) => acc + item.discount, 0);
+      const grandTotal = subtotal - totalDiscount;
 
-    if (Math.abs(totalPaid - grandTotal) > 0.01) { // Utiliser une petite tolérance pour les comparaisons de flottants
-        return new NextResponse(JSON.stringify({ error: `Le total payé (${totalPaid.toFixed(2)})${CURRENCY_LABEL} ne correspond pas au total de la vente (${grandTotal.toFixed(2)})${CURRENCY_LABEL}.` }), { status: 400 });
-    }
-
-    const result = await prisma.$transaction(async (tx) => {
-      // Vérification des stocks
-      for (const item of cart) {
-        const inventoryItem = await tx.inventory.findFirst({ where: { productVariantId: item.variantId } });
-        if (!inventoryItem || inventoryItem.quantity < item.quantity) {
-          throw new Error(`Stock insuffisant pour le produit ID: ${item.variantId}`);
+      if (isCreditSale) {
+        if (payments.length > 0) {
+          throw new Error('Une vente à crédit ne peut pas avoir de paiements immédiats.');
+        }
+      } else {
+        const totalPaid = payments.reduce((acc, p) => acc + p.amount, 0);
+        if (Math.abs(grandTotal - totalPaid) > 0.01) {
+          throw new Error('Le total payé ne correspond pas au total de la commande.');
         }
       }
 
-      // Création de la commande
       const order = await tx.customerOrder.create({
         data: {
-          companyId, contactId, userId, subtotal, discount: totalDiscount, grandTotal, status: 'DELIVERED', 
-          lines: { create: cart.map(item => ({ productVariantId: item.variantId, quantity: item.quantity, unitPrice: item.unitPrice, discount: item.discount, totalPrice: (item.quantity * item.unitPrice) - item.discount })) },
+          companyId,
+          contactId,
+          userId: user.id,
+          subtotal,
+          discount: totalDiscount,
+          grandTotal,
+          status: OrderStatus.DELIVERED,
         },
       });
 
-      // Mise à jour de l'inventaire
-      for (const item of cart) {
-        const inventory = await tx.inventory.findFirstOrThrow({ where: { productVariantId: item.variantId } });
-        await tx.inventory.update({ where: { id: inventory.id }, data: { quantity: { decrement: item.quantity } } });
-        
-        // --- ✅ FIX APPLIED HERE ---
-        // The `userId` property has been removed from the `create` call to match the Prisma schema.
-        // To re-enable audit trails, you must add a `userId` field to the `InventoryMovement` model in your schema.prisma file.
-        await tx.inventoryMovement.create({ 
-            data: { 
-                inventoryId: inventory.id, 
-                quantity: -item.quantity, 
-                type: 'OUT', 
-                reason: `Vente POS - Commande ${order.id}`, 
-                // userId: userId // <-- This line was causing the build error.
-            } 
-        });
-      }
-
-      // Création de la facture
       const invoice = await tx.invoice.create({
-        data: { orderId: order.id, status: 'PAID', subtotal, discount: totalDiscount, total: grandTotal, issueDate: new Date(), dueDate: new Date() },
+        data: {
+          orderId: order.id,
+          status: isCreditSale ? InvoiceStatus.UNPAID : InvoiceStatus.PAID,
+          subtotal,
+          total: grandTotal,
+          dueDate: new Date(),
+        },
       });
+      
+      if (isCreditSale) {
+        const account = await tx.customerAccount.upsert({
+          where: { companyId },
+          update: { balance: { increment: grandTotal } },
+          create: { companyId, balance: grandTotal },
+        });
 
-      // Création des paiements associés
-      for (const payment of payments) {
-        await tx.payment.create({
+        await tx.customerAccountTransaction.create({
           data: {
-            companyId: companyId,
-            invoiceId: invoice.id,
-            amount: payment.amount,
-            method: payment.method,
-            status: 'FULLY_ALLOCATED', // Since it's paid in full at POS
-            paymentDate: new Date(),
-            cashRegisterSessionId: payment.method === 'CASH' ? cashRegisterSessionId : null,
+            accountId: account.id,
+            type: CustomerAccountTransactionType.SALE,
+            amount: grandTotal,
+            closingBalance: account.balance + grandTotal,
+            referenceId: invoice.id,
+            notes: `Vente POS - Commande #${order.id.substring(0, 8)}`,
           },
         });
+      } else {
+        for (const paymentData of payments) {
+          const payment = await tx.payment.create({
+            data: {
+              companyId,
+              invoiceId: invoice.id,
+              amount: paymentData.amount,
+              method: paymentData.method,
+              status: PaymentStatus.FULLY_ALLOCATED,
+              paymentDate: new Date(),
+              cashRegisterSessionId: paymentData.method === 'CASH' ? cashRegisterSessionId : null,
+            },
+          });
+          await tx.paymentAllocation.create({
+              data: { paymentId: payment.id, invoiceId: invoice.id, amountAllocated: paymentData.amount }
+          });
+        }
       }
 
-      return { order, invoice };
+      for (const line of cart) {
+        const orderLine = await tx.orderLine.create({
+          data: {
+            orderId: order.id,
+            productVariantId: line.variantId,
+            productGroupId: line.productGroupId,
+            quantity: line.quantity,
+            unitPrice: line.unitPrice,
+            discount: line.discount,
+            totalPrice: line.quantity * line.unitPrice - line.discount,
+            brand: line.brand,
+            priceBracketId: line.priceBracketId,
+          },
+        });
+
+        if (line.productGroupId) {
+          let quantityToFulfill = line.quantity;
+          const candidateBatches = await tx.stockBatch.findMany({
+            where: {
+              productGroupId: line.productGroupId,
+              brand: line.brand,
+              quantity: { gt: 0 },
+            },
+            orderBy: { purchaseDate: 'asc' },
+          });
+
+          for (const batch of candidateBatches) {
+            if (quantityToFulfill <= 0) break;
+
+            const quantityToConsume = Math.min(batch.quantity, quantityToFulfill);
+            const updateResult = await tx.stockBatch.updateMany({
+              where: { id: batch.id, quantity: batch.quantity },
+              data: { quantity: { decrement: quantityToConsume } },
+            });
+
+            if (updateResult.count === 0) {
+              throw new Error(`Conflit de concurrence sur le lot ${batch.id}. La vente a été annulée. Veuillez réessayer.`);
+            }
+
+            await tx.saleLineBatch.create({
+              data: {
+                orderLineId: orderLine.id,
+                stockBatchId: batch.id,
+                quantityConsumed: quantityToConsume,
+              },
+            });
+            quantityToFulfill -= quantityToConsume;
+          }
+
+          if (quantityToFulfill > 0) {
+            throw new Error(`Stock insuffisant pour le produit de groupe : ${line.productName}. Manquant : ${quantityToFulfill}.`);
+          }
+        } else if (line.variantId) {
+          // --- ✅ CORRECTED LOGIC FOR STANDARD SKU-BASED PRODUCT ---
+          // 1. Find the variant to check its current stock.
+          const variant = await tx.productVariant.findUniqueOrThrow({
+            where: { id: line.variantId },
+          });
+
+          // 2. Check for sufficient stock.
+          if (variant.stock < line.quantity) {
+            throw new Error(`Stock insuffisant pour le produit : ${line.productName}. Stock: ${variant.stock}, Demandé: ${line.quantity}.`);
+          }
+
+          // 3. Update the stock on the variant itself.
+          await tx.productVariant.update({
+            where: { id: line.variantId },
+            data: { stock: { decrement: line.quantity } },
+          });
+
+          // 4. Create the movement record for traceability.
+          await tx.inventoryMovement.create({
+            data: {
+              productVariantId: line.variantId, // Link directly to the variant
+              quantity: -line.quantity,
+              type: InventoryMovementType.SALE,
+              reason: `Vente POS - Commande #${order.id.substring(0, 8)}`,
+              userId: user.id,
+            },
+          });
+        }
+      }
+      return order;
+    }, {
+        maxWait: 10000,
+        timeout: 20000,
     });
 
-    return NextResponse.json(result, { status: 201 });
-
+    return NextResponse.json({ success: true, order: newOrder }, { status: 201 });
   } catch (error) {
-    console.error('Erreur lors de la finalisation de la vente POS:', error);
-    const errorMessage = error instanceof Error ? error.message : "Impossible de finaliser la vente";
-    return new NextResponse(
-      JSON.stringify({ error: errorMessage }),
-      { status: 500 }
-    );
+    if (error instanceof Error && (error.message === 'UNAUTHORIZED' || error.message === 'FORBIDDEN')) {
+      return new NextResponse(error.message, { status: error.message === 'UNAUTHORIZED' ? 401 : 403 });
+    }
+    console.error("Erreur lors de la finalisation de la vente POS:", error);
+    const errorMessage = error instanceof Error ? error.message : "Erreur interne.";
+    
+    if (errorMessage.includes('Stock insuffisant') || errorMessage.includes('Conflit de concurrence')) {
+        return new NextResponse(JSON.stringify({ error: errorMessage }), { status: 409 });
+    }
+
+    return new NextResponse(JSON.stringify({ error: 'Impossible de finaliser la vente', details: errorMessage }), { status: 500 });
   }
 }

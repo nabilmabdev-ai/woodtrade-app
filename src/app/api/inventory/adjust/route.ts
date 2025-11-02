@@ -4,22 +4,16 @@ import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { backendPermissionsMap } from '@/lib/permissions-map';
 import { authorize } from '@/lib/authorize';
+import { InventoryMovementType } from '@prisma/client';
 
 const ALLOWED_ROLES = backendPermissionsMap['/inventory/adjust']['POST'];
 
-/**
- * Gère la requête POST pour ajuster la quantité d'un produit en stock.
- *
- * ✅ SÉCURITÉ APPLIQUÉE : Seuls les utilisateurs avec un rôle autorisé
- * (WAREHOUSE, ADMIN, SUPER_ADMIN) peuvent exécuter cette action.
- */
 export async function POST(request: Request) {
   try {
-    await authorize(ALLOWED_ROLES, 'POST /inventory/adjust');
+    const user = await authorize(ALLOWED_ROLES, 'POST /inventory/adjust');
 
-    // 4. Si l'utilisateur est autorisé, procéder à la logique métier.
     const body = await request.json();
-    const { productVariantId, quantity, reason, location, lotNumber } = body;
+    const { productVariantId, quantity, reason } = body;
 
     if (!productVariantId || quantity === undefined || !reason) {
       return new NextResponse(JSON.stringify({ error: 'Données manquantes : productVariantId, quantity, et reason sont requis.' }), { status: 400 });
@@ -30,44 +24,35 @@ export async function POST(request: Request) {
       return new NextResponse(JSON.stringify({ error: 'La quantité doit être un nombre.' }), { status: 400 });
     }
 
+    // --- ✅ CORRECTED LOGIC ---
+    // All operations are within a transaction to ensure atomicity.
     const result = await prisma.$transaction(async (tx) => {
-      let inventory = await tx.inventory.findFirst({
-        where: { productVariantId: productVariantId },
+      // 1. Directly update the 'stock' on the ProductVariant.
+      // This will throw an error if the variant doesn't exist, which is correct.
+      const updatedVariant = await tx.productVariant.update({
+        where: { id: productVariantId },
+        data: { stock: { increment: quantityFloat } },
       });
 
-      if (inventory) {
-        inventory = await tx.inventory.update({
-          where: { id: inventory.id },
-          data: { quantity: { increment: quantityFloat } },
-        });
-      } else {
-        if (quantityFloat < 0) {
-          throw new Error("Impossible d'avoir une quantité négative pour un nouvel article en stock.");
-        }
-        inventory = await tx.inventory.create({
-          data: {
-            productVariantId: productVariantId,
-            quantity: quantityFloat,
-            location: location,
-            lotNumber: lotNumber,
-          },
-        });
+      // Optional: Check if the new stock level is negative.
+      // Depending on business logic, you might want to throw an error here.
+      if (updatedVariant.stock < 0) {
+        console.warn(`Stock for variant ${productVariantId} is now negative: ${updatedVariant.stock}`);
       }
 
-      // Enregistrer le mouvement. Le champ userId a été retiré pour corriger l'erreur de build.
-      // NOTE: Pour activer la piste d'audit, ajoutez `userId String` au modèle `InventoryMovement`
-      // dans `schema.prisma` et ajoutez la relation, puis décommentez la ligne ci-dessous.
+      // 2. Create the inventory movement record for traceability.
+      // This now links directly to the productVariantId.
       const movement = await tx.inventoryMovement.create({
         data: {
-          inventoryId: inventory.id,
+          productVariantId: productVariantId,
           quantity: quantityFloat,
-          type: quantityFloat > 0 ? 'IN' : 'ADJUSTMENT',
+          type: quantityFloat > 0 ? InventoryMovementType.ADJUSTMENT : InventoryMovementType.ADJUSTMENT,
           reason: reason,
-          // userId: user.id,
+          userId: user.id,
         },
       });
 
-      return { inventory, movement };
+      return { updatedVariant, movement };
     });
 
     return NextResponse.json(result, { status: 200 });
@@ -78,6 +63,10 @@ export async function POST(request: Request) {
     }
     console.error("Erreur lors de l'ajustement de l'inventaire:", error);
     const errorMessage = error instanceof Error ? error.message : "Impossible de traiter l'ajustement";
+    // Handle case where the product variant doesn't exist
+    if (typeof error === 'object' && error !== null && 'code' in error && (error as { code: string }).code === 'P2025') {
+        return new NextResponse(JSON.stringify({ error: "Product variant not found." }), { status: 404 });
+    }
     return new NextResponse(JSON.stringify({ error: errorMessage }), { status: 500 });
   }
 }

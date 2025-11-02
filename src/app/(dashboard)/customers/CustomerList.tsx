@@ -15,6 +15,7 @@ interface Company {
   vat: string | null;
   category: string | null;
   contacts: Contact[];
+  account: { balance: number } | null;
 }
 
 interface CustomerListProps {
@@ -31,6 +32,7 @@ export default function CustomerList({ companies }: CustomerListProps) {
               <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Client</th>
               <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Catégorie</th>
               <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Contact Principal</th>
+              <th className="px-6 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Solde</th>
               <th className="px-6 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Actions</th>
             </tr>
           </thead>
@@ -45,6 +47,11 @@ export default function CustomerList({ companies }: CustomerListProps) {
                   <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">{company.category || 'N/A'}</td>
                   <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
                     {company.contacts[0] ? `${company.contacts[0].firstName} ${company.contacts[0].lastName}` : 'Aucun contact'}
+                  </td>
+                  <td className="px-6 py-4 whitespace-nowrap text-sm text-right">
+                    <span className={`font-medium ${company.account && company.account.balance > 0 ? 'text-red-600' : 'text-green-600'}`}>
+                      {company.account ? `${company.account.balance.toFixed(2)} €` : 'N/A'}
+                    </span>
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
                     <Link href={`/customers/${company.id}`} className="inline-flex items-center px-3 py-1.5 border border-transparent text-xs font-medium rounded-md text-blue-700 bg-blue-100 hover:bg-blue-200 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500">

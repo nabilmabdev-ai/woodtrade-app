@@ -1,6 +1,7 @@
 // src/app/api/orders/route.ts
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
+import { CustomerAccountTransactionType } from '@prisma/client';
 
 interface OrderLineData {
   productVariantId: string;
@@ -10,7 +11,7 @@ interface OrderLineData {
 
 /**
  * Gère la requête GET pour récupérer toutes les commandes.
- * (Cette fonction reste inchangée).
+ * (This function remains unchanged).
  */
 export async function GET() {
   try {
@@ -38,6 +39,7 @@ export async function GET() {
  * ✅ CORRECTION DE LOGIQUE FINANCIÈRE :
  * Calcule et sauvegarde correctement les champs `subtotal`, `grandTotal` pour la commande,
  * et le `totalPrice` pour chaque ligne de commande.
+ * Also corrects the customer account transaction creation.
  */
 export async function POST(request: Request) {
   try {
@@ -51,36 +53,63 @@ export async function POST(request: Request) {
       );
     }
 
-    // --- ✅ CALCULS CORRIGÉS ---
-    const subtotal = lines.reduce((acc: number, line: OrderLineData) => {
-      return acc + line.quantity * line.unitPrice;
-    }, 0);
-    
-    // Pour cette route, il n'y a pas de remise globale, donc grandTotal = subtotal.
-    const grandTotal = subtotal;
+    // --- ✅ CORRECTED LOGIC: Use a transaction for the entire operation ---
+    const newOrder = await prisma.$transaction(async (tx) => {
+        // 1. Calculate totals from the line items.
+        const subtotal = lines.reduce((acc: number, line: OrderLineData) => {
+            return acc + line.quantity * line.unitPrice;
+        }, 0);
+        const grandTotal = subtotal;
 
-    // --- ✅ CRÉATION DE COMMANDE CORRIGÉE ---
-    const newOrder = await prisma.customerOrder.create({
-      data: {
-        companyId,
-        contactId,
-        userId,
-        subtotal,   // Utilise la valeur calculée
-        grandTotal, // Utilise la valeur calculée
-        status: 'PENDING',
-        lines: {
-          create: lines.map((line: OrderLineData) => ({
-            productVariantId: line.productVariantId,
-            quantity: line.quantity,
-            unitPrice: line.unitPrice,
-            // Le total de la ligne est également calculé et sauvegardé
-            totalPrice: line.quantity * line.unitPrice, 
-          })),
-        },
-      },
-      include: {
-        lines: true,
-      },
+        // 2. Create the CustomerOrder record.
+        const createdOrder = await tx.customerOrder.create({
+            data: {
+            companyId,
+            contactId,
+            userId,
+            subtotal,
+            grandTotal,
+            status: 'PENDING',
+            lines: {
+                create: lines.map((line: OrderLineData) => ({
+                productVariantId: line.productVariantId,
+                quantity: line.quantity,
+                unitPrice: line.unitPrice,
+                totalPrice: line.quantity * line.unitPrice, 
+                })),
+            },
+            },
+            include: {
+            lines: true,
+            },
+        });
+
+        // 3. Fetch the customer account to get the current balance.
+        const account = await tx.customerAccount.findUniqueOrThrow({
+            where: { companyId: createdOrder.companyId }
+        });
+
+        // 4. Calculate the new balance.
+        const newBalance = account.balance + createdOrder.grandTotal;
+
+        // 5. Update the account balance and create the transaction log.
+        await tx.customerAccount.update({
+            where: { id: account.id },
+            data: {
+                balance: newBalance, // Set the calculated value
+                transactions: {
+                    create: {
+                        type: CustomerAccountTransactionType.SALE,
+                        amount: createdOrder.grandTotal, // A sale increases the balance (what the customer owes)
+                        closingBalance: newBalance, // Use the calculated value
+                        referenceId: createdOrder.id,
+                        notes: `Order #${createdOrder.id.substring(0, 8)}`,
+                    }
+                }
+            }
+        });
+
+        return createdOrder;
     });
 
     return NextResponse.json(newOrder, { status: 201 });

@@ -1,4 +1,4 @@
-// src/app/(dashboard)/products/AddProductForm.tsx
+// app/(dashboard)/products/AddProductForm.tsx
 
 "use client";
 
@@ -13,9 +13,9 @@ export default function AddProductForm({ onProductAdded }: AddProductFormProps) 
   const [sku, setSku] = useState('');
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
-  // --- LIGNES AJOUTÉES ---
   const [family, setFamily] = useState('');
   const [collection, setCollection] = useState('');
+  const [seasonTag, setSeasonTag] = useState(''); // <-- [PHASE 3] ADDED
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const handleSubmit = async (event: FormEvent) => {
@@ -25,17 +25,17 @@ export default function AddProductForm({ onProductAdded }: AddProductFormProps) 
     const promise = fetch('/api/products', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      // --- LIGNE MODIFIÉE ---
-      body: JSON.stringify({ sku, name, description, family, collection }),
+      body: JSON.stringify({ sku, name, description, family, collection, seasonTag }), // <-- [PHASE 3] MODIFIED
     }).then(async (response) => {
       if (response.ok) {
+        // Clear all fields on success
         setSku('');
         setName('');
         setDescription('');
-        // --- LIGNES AJOUTÉES ---
         setFamily('');
         setCollection('');
-        onProductAdded(); // Notify parent to refresh the product list
+        setSeasonTag(''); // <-- [PHASE 3] ADDED
+        onProductAdded();
         return 'Produit ajouté avec succès !';
       } else {
         const errorData = await response.json();
@@ -54,11 +54,11 @@ export default function AddProductForm({ onProductAdded }: AddProductFormProps) 
 
   return (
     <div className="mb-8 p-6 border rounded-lg bg-gray-50">
-      <h2 className="text-2xl font-semibold mb-4">Ajouter un nouveau produit</h2>
+      <h2 className="text-2xl font-semibold mb-4">Ajouter un nouveau produit (Famille)</h2>
       <form onSubmit={handleSubmit} className="space-y-4">
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           <div>
-            <label htmlFor="sku" className="block text-sm font-medium text-gray-700">SKU (Référence unique)</label>
+            <label htmlFor="sku" className="block text-sm font-medium text-gray-700">SKU (Référence Famille)</label>
             <input
               id="sku"
               type="text"
@@ -79,19 +79,19 @@ export default function AddProductForm({ onProductAdded }: AddProductFormProps) 
               className="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500"
             />
           </div>
-          {/* --- BLOC AJOUTÉ --- */}
-          <div>
+           <div>
             <label htmlFor="family" className="block text-sm font-medium text-gray-700">Famille (Optionnel)</label>
             <input
               id="family"
               type="text"
               value={family}
               onChange={(e) => setFamily(e.target.value)}
-              placeholder="Ex: Bois de Structure"
+              placeholder="Ex: T-Shirts, Pantalons"
               className="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500"
             />
           </div>
-          {/* --- BLOC AJOUTÉ --- */}
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div>
             <label htmlFor="collection" className="block text-sm font-medium text-gray-700">Collection (Optionnel)</label>
             <input
@@ -99,7 +99,19 @@ export default function AddProductForm({ onProductAdded }: AddProductFormProps) 
               type="text"
               value={collection}
               onChange={(e) => setCollection(e.target.value)}
-              placeholder="Ex: Classique, Extérieur"
+              placeholder="Ex: Basiques, Premium"
+              className="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500"
+            />
+          </div>
+          {/* --- [PHASE 3] NEW FIELD --- */}
+          <div>
+            <label htmlFor="seasonTag" className="block text-sm font-medium text-gray-700">Saison / Tag (Optionnel)</label>
+            <input
+              id="seasonTag"
+              type="text"
+              value={seasonTag}
+              onChange={(e) => setSeasonTag(e.target.value)}
+              placeholder="Ex: Summer 2025"
               className="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500"
             />
           </div>
@@ -110,7 +122,7 @@ export default function AddProductForm({ onProductAdded }: AddProductFormProps) 
             id="description"
             value={description}
             onChange={(e) => setDescription(e.target.value)}
-            rows={3}
+            rows={2}
             className="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500"
           />
         </div>

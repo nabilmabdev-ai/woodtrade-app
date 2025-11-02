@@ -54,7 +54,8 @@ export async function POST(request: Request) {
       companyId: string;
       amount: number;
       reason: string;
-      date: string; 
+      date: string;
+      originalInvoiceId?: string;
     };
 
     if (!companyId || !amount || amount <= 0 || !reason || !date) {
@@ -67,12 +68,12 @@ export async function POST(request: Request) {
     const newCreditNote = await prisma.creditNote.create({
       data: {
         companyId,
-        // ✅ CORRECTION: Use the correct field names 'initialAmount' and 'remainingAmount'
         initialAmount: amount,
         remainingAmount: amount,
         reason,
-        createdAt: new Date(date), // The field in the DB is `createdAt`
+        createdAt: new Date(date),
         status: CreditNoteStatus.AVAILABLE,
+        // The problematic 'originalInvoiceId' field is removed to align with the current schema.
       },
     });
 

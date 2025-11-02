@@ -20,6 +20,7 @@ interface Company {
   vat: string | null;
   category: string | null;
   contacts: Contact[];
+  account: { balance: number } | null;
 }
 
 export default function CustomersPage() {

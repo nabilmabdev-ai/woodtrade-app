@@ -5,7 +5,6 @@ import { useState, useEffect, FormEvent, useCallback } from 'react';
 import { useParams } from 'next/navigation';
 import Link from 'next/link';
 import toast from 'react-hot-toast';
-// --- ✅ LES IMPORTATIONS SONT MAINTENANT UTILISÉES ---
 import { UserPlus, Edit, Trash2, PlusCircle, DollarSign } from 'lucide-react';
 import { CURRENCY_LABEL } from '@/lib/constants';
 
@@ -102,7 +101,6 @@ export default function SupplierDetailPage() {
   const [activeTab, setActiveTab] = useState<SupplierTab>('invoices');
   const [isQuickPayModalOpen, setIsQuickPayModalOpen] = useState(false);
   
-  // --- ✅ LES VARIABLES SONT MAINTENANT UTILISÉES ---
   const [isContactModalOpen, setIsContactModalOpen] = useState(false);
   const [editingContact, setEditingContact] = useState<Contact | null>(null);
   const [formData, setFormData] = useState<ContactFormData>({ firstName: '', lastName: '', email: '', phone: '' });
@@ -130,7 +128,6 @@ export default function SupplierDetailPage() {
 
   useEffect(() => { setLoading(true); fetchDetailsAndFinancials(); }, [fetchDetailsAndFinancials]);
 
-  // --- ✅ LES FONCTIONS SONT MAINTENANT UTILISÉES PAR L'UI ---
   const handleOpenContactModal = (contact: Contact | null = null) => { setEditingContact(contact); setFormData(contact ? { firstName: contact.firstName, lastName: contact.lastName, email: contact.email, phone: contact.phone } : { firstName: '', lastName: '', email: '', phone: '' }); setIsContactModalOpen(true); };
   const handleCloseContactModal = () => { setIsContactModalOpen(false); setEditingContact(null); };
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => { const { name, value } = e.target; setFormData(prev => ({ ...prev, [name]: value })); };
@@ -154,6 +151,7 @@ export default function SupplierDetailPage() {
             <p className="text-gray-500 mt-1">Catégorie: {supplier.category || 'N/A'}</p>
         </header>
 
+        {/* --- MODIFICATION HERE --- */}
         <div className="my-6 flex items-center space-x-4">
             <Link href={`/purchasing/invoices/new?supplierId=${supplier.id}&supplierName=${encodeURIComponent(supplier.name)}`} className="inline-flex items-center space-x-2 px-4 py-2 font-semibold text-white bg-blue-600 rounded-md hover:bg-blue-700">
                 <PlusCircle className="h-5 w-5" />
@@ -163,7 +161,14 @@ export default function SupplierDetailPage() {
                 <DollarSign className="h-5 w-5" />
                 <span>Enregistrer Paiement</span>
             </button>
+            {/* --- NEW BUTTON ADDED --- */}
+            <Link href={`/suppliers/${supplier.id}/edit`} className="inline-flex items-center space-x-2 px-4 py-2 font-semibold text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50">
+                <Edit className="h-5 w-5" />
+                <span>Modifier</span>
+            </Link>
         </div>
+        {/* --- END OF MODIFICATION --- */}
+
 
         <section className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-8">
           <StatCard title={financials.balance === 0 ? "Solde" : balanceLabel} value={`${Math.abs(financials.balance).toFixed(2)} ${CURRENCY_LABEL}`} colorClass={balanceColor} />
@@ -177,7 +182,6 @@ export default function SupplierDetailPage() {
         <div className="mt-8">
           {activeTab === 'invoices' && ( <SupplierInvoiceList supplierId={supplier.id} /> )}
           {activeTab === 'payments' && ( <SupplierPaymentList supplierId={supplier.id} /> )}
-          {/* --- ✅ L'INTERFACE DE L'ONGLET DÉTAILS EST MAINTENANT COMPLÈTE --- */}
           {activeTab === 'details' && (
               <div className="bg-white p-6 rounded-lg shadow-md space-y-8">
                   <section>
@@ -220,7 +224,6 @@ export default function SupplierDetailPage() {
 
       <QuickPaymentModal isOpen={isQuickPayModalOpen} onClose={() => setIsQuickPayModalOpen(false)} onSuccess={fetchDetailsAndFinancials} supplierId={supplier.id} supplierName={supplier.name} />
 
-      {/* --- ✅ LE MODAL DE GESTION DES CONTACTS EST MAINTENANT ACTIF --- */}
       {isContactModalOpen && (
             <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
                 <div className="bg-white p-8 rounded-lg shadow-2xl w-full max-w-lg">

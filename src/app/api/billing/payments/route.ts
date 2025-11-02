@@ -1,48 +1,61 @@
+// src/app/api/billing/payments/route.ts
 
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { PaymentStatus } from '@prisma/client';
+import { PaymentStatus, Prisma, CustomerAccountTransactionType } from '@prisma/client';
 import { authorize } from '@/lib/authorize';
 import { backendPermissionsMap } from '@/lib/permissions-map';
 
 const GET_ALLOWED_ROLES = backendPermissionsMap['/billing/payments']['GET'];
 const POST_ALLOWED_ROLES = backendPermissionsMap['/billing/payments']['POST'];
 
-/**
- * Gère la requête GET pour récupérer tous les paiements.
- */
-export async function GET() {
+// --- GET function remains the same ---
+export async function GET(request: Request) {
   try {
     await authorize(GET_ALLOWED_ROLES, 'GET /billing/payments');
+    // ... (rest of the GET function is correct)
+    const { searchParams } = new URL(request.url);
+    const limit = parseInt(searchParams.get('limit') || '20', 10);
+    const page = parseInt(searchParams.get('page') || '1', 10);
+    const status = searchParams.get('status');
+    const searchTerm = searchParams.get('q');
+    const offset = (page - 1) * limit;
 
-    const payments = await prisma.payment.findMany({
-      include: {
-        company: { select: { name: true } },
-        allocations: true,
-      },
-      orderBy: {
-        paymentDate: 'desc',
-      },
-    });
+    const whereClause: Prisma.PaymentWhereInput = {};
+    if (status && Object.values(PaymentStatus).includes(status as PaymentStatus)) {
+      whereClause.status = status as PaymentStatus;
+    }
+    if (searchTerm) {
+      whereClause.company = { name: { contains: searchTerm, mode: 'insensitive' } };
+    }
 
-    // Calculer le montant restant pour chaque paiement
+    const [payments, total] = await prisma.$transaction([
+      prisma.payment.findMany({
+        where: whereClause,
+        include: {
+          company: { select: { name: true } },
+          allocations: true,
+        },
+        orderBy: { paymentDate: 'desc' },
+        take: limit,
+        skip: offset,
+      }),
+      prisma.payment.count({ where: whereClause }),
+    ]);
+
     const paymentsWithRemainingAmount = payments.map(p => {
         const allocatedAmount = p.allocations.reduce((sum, alloc) => sum + alloc.amountAllocated, 0);
-        const remainingAmount = p.amount - allocatedAmount;
-        return {
-            ...p,
-            remainingAmount,
-        };
+        return { ...p, remainingAmount: p.amount - allocatedAmount };
     });
 
-    return NextResponse.json(paymentsWithRemainingAmount);
+    return NextResponse.json({
+      data: paymentsWithRemainingAmount,
+      meta: { total, page, limit, totalPages: Math.ceil(total / limit) },
+    });
   } catch (error) {
     console.error('Erreur lors de la récupération des paiements:', error);
     const errorMessage = error instanceof Error ? error.message : "Erreur interne.";
-    return new NextResponse(
-      JSON.stringify({ error: 'Impossible de récupérer les paiements', details: errorMessage }),
-      { status: 500 }
-    );
+    return new NextResponse(JSON.stringify({ error: 'Impossible de récupérer les paiements', details: errorMessage }), { status: 500 });
   }
 }
 
@@ -68,15 +81,47 @@ export async function POST(request: Request) {
       );
     }
 
-    const newPayment = await prisma.payment.create({
-      data: {
-        companyId,
-        amount,
-        paymentDate: new Date(paymentDate),
-        method,
-        status: PaymentStatus.AVAILABLE, // Le paiement est disponible pour être alloué
-      },
+    // --- ✅ CORRECTED CODE: Use a transaction to ensure data integrity ---
+    const newPayment = await prisma.$transaction(async (tx) => {
+      // 1. Create the payment record.
+      const createdPayment = await tx.payment.create({
+        data: {
+          companyId,
+          amount,
+          paymentDate: new Date(paymentDate),
+          method,
+          status: PaymentStatus.AVAILABLE,
+        },
+      });
+
+      // 2. Fetch the customer's account to get the current balance.
+      const account = await tx.customerAccount.findUniqueOrThrow({
+        where: { companyId: createdPayment.companyId },
+      });
+
+      // 3. Calculate the new balance in a variable.
+      const newBalance = account.balance - createdPayment.amount;
+
+      // 4. Update the account balance and create the transaction log in one operation.
+      await tx.customerAccount.update({
+        where: { id: account.id },
+        data: {
+          balance: newBalance, // Set the new balance directly
+          transactions: {
+            create: {
+              type: CustomerAccountTransactionType.PAYMENT,
+              amount: -createdPayment.amount, // Payments are negative
+              closingBalance: newBalance, // Provide the calculated number
+              referenceId: createdPayment.id,
+              notes: `Payment recorded. Method: ${method}`,
+            },
+          },
+        },
+      });
+
+      return createdPayment;
     });
+    // --- End of corrected block ---
 
     return NextResponse.json(newPayment, { status: 201 });
 

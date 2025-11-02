@@ -2,17 +2,24 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
+import { InventoryMovementType } from '@prisma/client'; // Import the enum
+import { authorize } from '@/lib/authorize'; // Import authorize
+import { backendPermissionsMap } from '@/lib/permissions-map'; // Import permissions map
+
+const ALLOWED_ROLES = backendPermissionsMap['/inventory/adjust']['POST']; // Reuse warehouse management permissions
 
 /**
- * Gère la requête POST pour enregistrer la réception de marchandises
- * pour une ligne de facture fournisseur spécifique.
+ * Handles the POST request to record the reception of goods for a specific supplier invoice line.
  */
 export async function POST(
   request: NextRequest,
   context: { params: Promise<{ lineId: string }> }
 ) {
+  const { lineId } = await context.params;
   try {
-    const { lineId } = await context.params;
+    // Authorize the user performing the action
+    const user = await authorize(ALLOWED_ROLES, `POST /api/purchasing/invoices/lines/${lineId}/receive`);
+
     const body = await request.json();
     const { quantityToReceive, location } = body as { quantityToReceive: number; location?: string; };
 
@@ -21,61 +28,64 @@ export async function POST(
     }
 
     const updatedLine = await prisma.$transaction(async (tx) => {
-      // 1. Récupérer la ligne de facture et valider la quantité
+      // 1. Retrieve the invoice line and validate the quantity
       const line = await tx.supplierInvoiceLine.findUniqueOrThrow({
         where: { id: lineId },
-        include: { invoice: true }, // Inclure la facture pour le numéro de référence
-      });
-
-      const remainingToReceive = line.quantity - line.receivedQuantity;
-      if (quantityToReceive > remainingToReceive + 0.001) { // Tolérance pour les erreurs de floating point
-        throw new Error(`La quantité à réceptionner (${quantityToReceive}) dépasse la quantité restante (${remainingToReceive}).`);
-      }
-
-      // 2. Mettre à jour la quantité reçue sur la ligne de facture
-      const updatedInvoiceLine = await tx.supplierInvoiceLine.update({
-        where: { id: lineId },
-        data: {
-          receivedQuantity: {
-            increment: quantityToReceive,
-          },
+        include: { 
+          invoice: true,
+          productVariant: {
+            include: {
+              product: true,
+            }
+          }
         },
       });
 
-      // 3. Mettre à jour l'inventaire
-      const inventory = await tx.inventory.findFirst({
-        where: { productVariantId: line.productVariantId },
-      });
-
-      let updatedInventory;
-      if (inventory) {
-        // Le stock pour cette variante existe, on l'incrémente
-        updatedInventory = await tx.inventory.update({
-          where: { id: inventory.id },
-          data: {
-            quantity: {
-              increment: quantityToReceive,
-            },
-          },
-        });
-      } else {
-        // Le stock n'existe pas, on le crée
-        updatedInventory = await tx.inventory.create({
-          data: {
-            productVariantId: line.productVariantId,
-            quantity: quantityToReceive,
-            location: location || 'Default',
-          },
-        });
+      const remainingToReceive = line.quantity - line.receivedQuantity;
+      if (quantityToReceive > remainingToReceive + 0.001) {
+        throw new Error(`La quantité à réceptionner (${quantityToReceive}) dépasse la quantité restante (${remainingToReceive}).`);
       }
 
-      // 4. Créer un mouvement de stock pour la traçabilité
+      // 2. Update the received quantity on the invoice line
+      const updatedInvoiceLine = await tx.supplierInvoiceLine.update({
+        where: { id: lineId },
+        data: { receivedQuantity: { increment: quantityToReceive } },
+      });
+
+      // --- ✅ CORRECTED LOGIC: Update ProductVariant stock directly ---
+      // 3. Update the stock on the ProductVariant model.
+      await tx.productVariant.update({
+        where: { id: line.productVariantId },
+        data: { stock: { increment: quantityToReceive } },
+      });
+
+      // --- BATCH CREATION LOGIC (This part was already correct) ---
+      let newBatchId: string | null = null;
+      const parentProduct = line.productVariant.product;
+      if (parentProduct.productGroupId) {
+        const newBatch = await tx.stockBatch.create({
+          data: {
+            productGroupId: parentProduct.productGroupId,
+            quantity: quantityToReceive,
+            costPerUnit: line.unitPrice,
+            purchaseDate: line.invoice.invoiceDate,
+            location: location,
+            supplierInvoiceId: line.invoiceId,
+          }
+        });
+        newBatchId = newBatch.id;
+      }
+
+      // --- ✅ CORRECTED LOGIC: Create InventoryMovement ---
+      // 4. Create an inventory movement for traceability, now linked to the product variant.
       await tx.inventoryMovement.create({
         data: {
-          inventoryId: updatedInventory.id,
+          productVariantId: line.productVariantId, // Link directly to the variant
+          userId: user.id, // Use the authorized user's ID
           quantity: quantityToReceive,
-          type: 'PURCHASE',
-          reason: `Réception facture fournisseur #${line.invoice.invoiceNumber || line.invoiceId.substring(0,8)}`,
+          type: InventoryMovementType.PURCHASE,
+          reason: `Réception facture fournisseur #${line.invoice.invoiceNumber || line.invoiceId.substring(0, 8)}`,
+          stockBatchId: newBatchId,
         },
       });
 
@@ -85,7 +95,10 @@ export async function POST(
     return NextResponse.json(updatedLine, { status: 200 });
 
   } catch (error) {
-    console.error("Erreur lors de la réception des marchandises:", error);
+    if (error instanceof Error && (error.message === 'UNAUTHORIZED' || error.message === 'FORBIDDEN')) {
+      return new NextResponse(error.message, { status: error.message === 'UNAUTHORIZED' ? 401 : 403 });
+    }
+    console.error(`Erreur lors de la réception des marchandises pour la ligne ${lineId}:`, error);
     const errorMessage = error instanceof Error ? error.message : "Impossible de traiter la requête.";
     return new NextResponse(
       JSON.stringify({ error: errorMessage }),

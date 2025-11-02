@@ -1,20 +1,21 @@
-// src/app/(dashboard)/products/page.tsx
+// app/(dashboard)/products/page.tsx
 
 "use client";
 
 import { useState, useEffect, useCallback } from 'react';
 import toast from 'react-hot-toast';
-import AddProductForm from './AddProductForm'; // <-- Import the form component
-import ProductList from './ProductList';     // <-- Import the list component
+import AddProductForm from './AddProductForm';
+import ProductList from './ProductList';
 
+// --- [PHASE 3] UPDATED Interface ---
 interface Product {
   id: string;
   sku: string;
   name: string;
   description: string | null;
-  // --- LIGNES AJOUTÉES ---
   family: string | null;
   collection: string | null;
+  seasonTag: string | null; // <-- ADDED
 }
 
 export default function ProductsPage() {
@@ -44,10 +45,8 @@ export default function ProductsPage() {
     <main className="p-8">
       <h1 className="text-3xl font-bold mb-6">Gestion des Produits</h1>
       
-      {/* The form component handles adding new products */}
       <AddProductForm onProductAdded={fetchProducts} />
       
-      {/* The list component displays the products */}
       {isLoading ? (
         <p>Chargement de la liste des produits...</p>
       ) : (

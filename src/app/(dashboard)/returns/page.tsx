@@ -4,8 +4,9 @@
 import { useState, useEffect } from 'react';
 import toast from 'react-hot-toast';
 import { useAuth } from '@/hooks/use-auth';
-import { Role } from '@prisma/client';
+
 import { CURRENCY_LABEL } from '@/lib/constants';
+import * as permissions from '@/lib/permissions';
 
 // --- INTERFACES ---
 interface FoundOrder {
@@ -46,17 +47,6 @@ interface ActiveSession {
 
 type ReturnOutcomeOption = 'REFUND_CASH' | 'REFUND_CARD' | 'CREATE_CREDIT_NOTE';
 
-// --- ✅ FIX APPLIED HERE ---
-// Define the allowed roles using the imported 'Role' enum, not plain strings.
-// This ensures type safety and resolves the TypeScript compilation error.
-const ALLOWED_ROLES_FOR_CASH_REFUND: Role[] = [
-    Role.CASHIER,
-    Role.ADMIN,
-    Role.SUPER_ADMIN,
-    Role.MANAGER,
-];
-
-
 export default function ReturnsPage() {
   const { user } = useAuth();
 
@@ -80,10 +70,11 @@ export default function ReturnsPage() {
       setIsLoading(true);
       try {
         const response = await fetch(`/api/orders/search?query=${searchTerm}`);
+        if (!response.ok) throw new Error("Erreur lors de la recherche de commande.");
         const data = await response.json();
         setSearchResults(data);
       } catch (error) {
-        toast.error(`Erreur lors de la recherche: ${(error as Error).message}`);
+        toast.error((error as Error).message);
       } finally {
         setIsLoading(false);
       }
@@ -97,7 +88,7 @@ export default function ReturnsPage() {
         try {
             const res = await fetch('/api/cash-registers');
             if (!res.ok) throw new Error("Impossible de charger les caisses.");
-            const registers: CashRegister[] = await res.json();
+            const { data: registers }: { data: CashRegister[] } = await res.json();
             setCashRegisters(registers);
             
             const sessionPromises = registers.map(r => 
@@ -106,17 +97,18 @@ export default function ReturnsPage() {
             const sessions = (await Promise.all(sessionPromises)).filter(s => s !== null);
             setActiveSessions(sessions);
             
-            if (sessions.length > 0) {
-                setSelectedCashRegisterId(sessions[0].cashRegisterId);
-            } else if (registers.length > 0) {
-                setSelectedCashRegisterId(registers[0].id);
+            const firstActiveRegister = registers.find(r => sessions.some(s => s.cashRegisterId === r.id));
+            if (firstActiveRegister) {
+                setSelectedCashRegisterId(firstActiveRegister.id);
             }
         } catch(e) {
             toast.error((e as Error).message);
         }
     }
-    fetchRegistersAndSessions();
-  }, []);
+    if (user?.role && permissions.canManageCashRegisterSession(user.role)) {
+        fetchRegistersAndSessions();
+    }
+  }, [user]);
 
   const handleSelectOrder = (order: FoundOrder) => {
     if (!order.invoices || order.invoices.length === 0) {
@@ -151,12 +143,12 @@ export default function ReturnsPage() {
     setSearchTerm('');
     setSearchResults([]);
     setReturnCart([]);
+    setOutcomeOption('CREATE_CREDIT_NOTE');
   };
 
   const totalRefundAmount = returnCart.reduce((acc, item) => acc + item.returnQuantity * item.unitPrice, 0);
 
-  // This comparison now works correctly because both sides of the '.includes()' are of the same type.
-  const canRefundCash = user?.role && ALLOWED_ROLES_FOR_CASH_REFUND.includes(user.role);
+  const canRefundCash = user?.role && permissions.canManageCashRegisterSession(user.role);
 
   const handleProcessReturn = async () => {
     if (totalRefundAmount <= 0) {

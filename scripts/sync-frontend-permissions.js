@@ -1,3 +1,6 @@
+/* eslint-disable @typescript-eslint/no-require-imports */
+/* eslint-disable @typescript-eslint/no-var-requires */
+// scripts/sync-frontend-permissions.js
 
 const fs = require('fs');
 const path = require('path');
@@ -27,7 +30,7 @@ export const canCreateCashRegisterMovement = (role: Role) => backendPermissionsM
 export const canManageWarehouse = (role: Role) => backendPermissionsMap['/inventory/adjust']['POST'].includes(role);
 `;
 
-  fs.writeFileSync(FRONTEND_PERMISSIONS_PATH, content);
+  fs.writeFileSync(FRONTEND_PERMISSIONS_PATH, content.trim());
   console.log('✅ Frontend permissions synced.');
 }
 

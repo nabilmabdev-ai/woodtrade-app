@@ -5,12 +5,14 @@
 import { useState, useEffect, FormEvent } from 'react';
 import toast from 'react-hot-toast';
 import { CURRENCY_LABEL } from '@/lib/constants';
+import { CreditNoteStatus } from '@prisma/client'; // Import the enum
 
 // --- INTERFACES ---
 interface CreditNote {
   id: string;
   remainingAmount: number;
   reason: string;
+  status: CreditNoteStatus; // Add status to the interface
 }
 
 interface AvailablePayment {
@@ -57,11 +59,16 @@ export default function RecordPaymentModal({ isOpen, onClose, onSuccess, invoice
           if (!creditNotesRes.ok) throw new Error("Could not load credit notes.");
 
           const paymentsData = await paymentsRes.json();
-          const notesData = await creditNotesRes.json();
+          const notesData: CreditNote[] = await creditNotesRes.json();
           
           setAvailablePayments(paymentsData);
-          // Filter out used or expired credit notes
-          setAvailableCreditNotes(notesData.filter((n: CreditNote) => n.remainingAmount > 0.01));
+          
+          // --- ✅ MODIFIED: Filter out used or expired credit notes based on status ---
+          setAvailableCreditNotes(
+            notesData.filter((n) => 
+              (n.status === CreditNoteStatus.AVAILABLE || n.status === CreditNoteStatus.PARTIALLY_USED) && n.remainingAmount > 0.01
+            )
+          );
 
         } catch (error) {
           const err = error as Error;

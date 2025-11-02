@@ -61,6 +61,12 @@ export async function GET(request: Request) {
         uniqueOrderIds.add(line.orderId);
 
         const { productVariant } = line;
+
+        // Add this check to safely skip lines without a variant
+        if (!productVariant) {
+            continue;
+        }
+
         const productId = productVariant.id;
         const existing = productSummary.get(productId);
 

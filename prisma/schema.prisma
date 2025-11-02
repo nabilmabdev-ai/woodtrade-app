@@ -1,30 +1,26 @@
-// This is your Prisma schema file,
-// learn more about it in the docs: https://pris.ly/d/prisma-schema
-
 generator client {
   provider = "prisma-client-js"
 }
 
 datasource db {
-  provider  = "postgresql"
-  url       = env("DATABASE_URL")
-  directUrl = env("DIRECT_URL")
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
 }
 
-// --- CORE & USER MODELS ---
-
 model User {
-  id        String      @id @default(cuid())
-  email     String      @unique
-  name      String?
-  role      Role        @default(CASHIER)
-  createdAt DateTime    @default(now())
-  // relations
-  orders    CustomerOrder[]
-  openedSessions CashRegisterSession[] @relation("OpenedByUser")
-  closedSessions CashRegisterSession[] @relation("ClosedByUser")
-  cashMovements  CashMovement[]
-  returnsProcessed ReturnOrder[]
+  id                 String                @id @default(cuid())
+  email              String                @unique
+  name               String?
+  role               Role                  @default(CASHIER)
+  createdAt          DateTime              @default(now())
+  updatedAt          DateTime              @default(now()) @updatedAt
+  orders             CustomerOrder[]
+  openedSessions     CashRegisterSession[] @relation("OpenedByUser")
+  closedSessions     CashRegisterSession[] @relation("ClosedByUser")
+  cashMovements      CashMovement[]
+  returnsProcessed   ReturnOrder[]
+  inventoryMovements InventoryMovement[]
+  auditLogs          AuditLog[]
 }
 
 enum Role {
@@ -36,79 +32,139 @@ enum Role {
   ACCOUNTANT
 }
 
+enum OrderStatus {
+  PENDING
+  PROCESSING
+  DELIVERED
+  CANCELLED
+  PARTIALLY_RETURNED
+  RETURNED
+}
 
-// --- CUSTOMER BILLING ---
+enum AuditLogAction {
+  CREATE_PRODUCT_GROUP
+  CREATE_PRICE_BRACKET
+  CREATE_STOCK_BATCH
+  ARCHIVE_PRODUCT_GROUP
+  RESTORE_PRODUCT_GROUP
+}
+
+enum CustomerAccountTransactionType {
+  SALE
+  PAYMENT
+  ADJUSTMENT
+}
+
+model AuditLog {
+  id           String         @id @default(cuid())
+  userId       String
+  action       AuditLogAction
+  resourceType String
+  resourceId   String
+  before       Json?
+  after        Json?
+  createdAt    DateTime       @default(now())
+  user         User           @relation(fields: [userId], references: [id])
+}
 
 model Company {
-  id        String      @id @default(cuid())
-  name      String
-  vat       String?
-  category  String?
-  // relations
-  contacts  Contact[]
-  orders    CustomerOrder[]
-  payments  Payment[]
+  id          String           @id @default(cuid())
+  name        String           @unique
+  vat         String?
+  category    String?
+  contacts    Contact[]
+  orders      CustomerOrder[]
+  payments    Payment[]
   creditNotes CreditNote[]
+  account     CustomerAccount?
+}
+
+model CustomerAccount {
+  id           String                       @id @default(cuid())
+  companyId    String                       @unique
+  company      Company                      @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  balance      Float                        @default(0)
+  transactions CustomerAccountTransaction[]
+  createdAt    DateTime                     @default(now())
+  updatedAt    DateTime                     @updatedAt
+}
+
+model CustomerAccountTransaction {
+  id             String                         @id @default(cuid())
+  accountId      String
+  account        CustomerAccount                @relation(fields: [accountId], references: [id])
+  type           CustomerAccountTransactionType
+  amount         Float
+  closingBalance Float
+  createdAt      DateTime                       @default(now())
+  referenceId    String?
+  notes          String?
 }
 
 model Contact {
-  id        String      @id @default(cuid())
+  id        String          @id @default(cuid())
   firstName String
   lastName  String
   email     String?
   phone     String?
-  // relations
-  company   Company     @relation(fields: [companyId], references: [id])
+  company   Company         @relation(fields: [companyId], references: [id], onDelete: Cascade)
   companyId String
   orders    CustomerOrder[]
 }
 
 model CustomerOrder {
-  id          String       @id @default(cuid())
-  status      String       @default("PENDING") // PENDING, PROCESSING, SHIPPED, DELIVERED, CANCELED, RETURNED
-  subtotal    Float
-  discount    Float        @default(0)
-  grandTotal  Float
-  createdAt   DateTime     @default(now())
-  // relations
-  company     Company      @relation(fields: [companyId], references: [id])
-  companyId   String
-  contact     Contact      @relation(fields: [contactId], references: [id])
-  contactId   String
-  user        User         @relation(fields: [userId], references: [id])
-  userId      String
-  lines       OrderLine[]
-  invoices    Invoice[]
-  return      ReturnOrder?
+  id           String        @id @default(cuid())
+  status       OrderStatus   @default(PENDING)
+  subtotal     Float
+  discount     Float         @default(0)
+  grandTotal   Float
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+  company      Company       @relation(fields: [companyId], references: [id])
+  companyId    String
+  contact      Contact       @relation(fields: [contactId], references: [id])
+  contactId    String
+  user         User          @relation(fields: [userId], references: [id])
+  userId       String
+  lines        OrderLine[]
+  invoices     Invoice[]
+  returnOrders ReturnOrder[] @relation("OriginalOrderForReturn")
 }
 
 model OrderLine {
-  id              String          @id @default(cuid())
-  order           CustomerOrder   @relation(fields: [orderId], references: [id])
-  orderId         String
-  productVariant  ProductVariant  @relation(fields: [productVariantId], references: [id])
-  productVariantId String
-  quantity        Float
-  unitPrice       Float
-  discount        Float           @default(0)
-  totalPrice      Float
+  id               String          @id @default(cuid())
+  quantity         Float
+  unitPrice        Float
+  discount         Float           @default(0)
+  totalPrice       Float
+  brand            String?
+  overrideReason   String?
+  orderId          String
+  order            CustomerOrder   @relation(fields: [orderId], references: [id])
+  productVariantId String?
+  productVariant   ProductVariant? @relation(fields: [productVariantId], references: [id])
+  productGroupId   String?
+  productGroup     ProductGroup?   @relation(fields: [productGroupId], references: [id])
+  priceBracketId   String?
+  priceBracket     PriceBracket?   @relation(fields: [priceBracketId], references: [id])
+  saleLineBatches  SaleLineBatch[]
 }
 
 model Invoice {
-  id                  String                @id @default(cuid())
-  order               CustomerOrder         @relation(fields: [orderId], references: [id], onDelete: Cascade)
-  orderId             String                @unique
-  status              InvoiceStatus         @default(UNPAID)
-  subtotal            Float
-  discount            Float                 @default(0)
-  total               Float
-  issueDate           DateTime              @default(now())
-  dueDate             DateTime
-  // relations
-  payments            Payment[]
-  refunds             Refund[]
-  paymentAllocations  PaymentAllocation[]
+  id                    String                 @id @default(cuid())
+  order                 CustomerOrder          @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  orderId               String                 @unique
+  status                InvoiceStatus          @default(UNPAID)
+  subtotal              Float
+  discount              Float                  @default(0)
+  total                 Float
+  issueDate             DateTime               @default(now())
+  dueDate               DateTime
+  payments              Payment[]
+  refunds               Refund[]
+  paymentAllocations    PaymentAllocation[]
   creditNoteAllocations CreditNoteAllocation[]
+  createdCreditNotes    CreditNote[]           @relation("OriginalInvoiceForCreditNote")
 }
 
 enum InvoiceStatus {
@@ -121,25 +177,24 @@ enum InvoiceStatus {
 }
 
 model Payment {
-  id                    String                @id @default(uuid()) @db.Uuid
-  invoiceId             String? 
-  company               Company               @relation(fields: [companyId], references: [id])
+  id                    String               @id @default(cuid())
+  invoiceId             String?
+  company               Company              @relation(fields: [companyId], references: [id])
   companyId             String
   amount                Float
-  paymentDate           DateTime              @default(now())
-  method                String 
-  status                PaymentStatus         @default(AVAILABLE)
-  // relations
-  invoice               Invoice?              @relation(fields: [invoiceId], references: [id])
+  paymentDate           DateTime             @default(now())
+  method                String
+  status                PaymentStatus        @default(AVAILABLE)
+  invoice               Invoice?             @relation(fields: [invoiceId], references: [id])
   allocations           PaymentAllocation[]
-  cashRegisterSession   CashRegisterSession?  @relation(fields: [cashRegisterSessionId], references: [id])
+  cashRegisterSession   CashRegisterSession? @relation(fields: [cashRegisterSessionId], references: [id])
   cashRegisterSessionId String?
 }
 
 model PaymentAllocation {
   id              String  @id @default(cuid())
   payment         Payment @relation(fields: [paymentId], references: [id])
-  paymentId       String  @db.Uuid
+  paymentId       String
   invoice         Invoice @relation(fields: [invoiceId], references: [id])
   invoiceId       String
   amountAllocated Float
@@ -151,29 +206,31 @@ enum PaymentStatus {
   AVAILABLE
   PARTIALLY_ALLOCATED
   FULLY_ALLOCATED
+  VOID
 }
 
 model CreditNote {
-  id                  String                 @id @default(cuid())
-  company             Company                @relation(fields: [companyId], references: [id])
-  companyId           String
-  status              CreditNoteStatus       @default(AVAILABLE)
-  initialAmount       Float
-  remainingAmount     Float
-  reason              String
-  createdAt           DateTime               @default(now())
-  expiresAt           DateTime?
-  // relations
-  fromReturn          ReturnOrder?           @relation(fields: [fromReturnId], references: [id])
-  fromReturnId        String?                @unique
-  allocations         CreditNoteAllocation[]
+  id                String                 @id @default(cuid())
+  company           Company                @relation(fields: [companyId], references: [id])
+  companyId         String
+  status            CreditNoteStatus       @default(AVAILABLE)
+  initialAmount     Float
+  remainingAmount   Float
+  reason            String
+  createdAt         DateTime               @default(now())
+  expiresAt         DateTime?
+  fromReturn        ReturnOrder?           @relation(fields: [fromReturnId], references: [id])
+  fromReturnId      String?                @unique
+  allocations       CreditNoteAllocation[]
+  originalInvoiceId String?
+  originalInvoice   Invoice?               @relation("OriginalInvoiceForCreditNote", fields: [originalInvoiceId], references: [id], onDelete: SetNull)
 }
 
 model CreditNoteAllocation {
-  id              String      @id @default(cuid())
-  creditNote      CreditNote  @relation(fields: [creditNoteId], references: [id])
+  id              String     @id @default(cuid())
+  creditNote      CreditNote @relation(fields: [creditNoteId], references: [id])
   creditNoteId    String
-  invoice         Invoice     @relation(fields: [invoiceId], references: [id])
+  invoice         Invoice    @relation(fields: [invoiceId], references: [id])
   invoiceId       String
   amountAllocated Float
 
@@ -187,78 +244,69 @@ enum CreditNoteStatus {
   EXPIRED
 }
 
-
-// --- PRODUCT & INVENTORY ---
-
 model Product {
-  id          String      @id @default(cuid())
-  sku         String      @unique
-  name        String
-  description String?
-  family      String?
-  collection  String?
-  // relations
-  variants    ProductVariant[]
+  id             String           @id @default(cuid())
+  sku            String           @unique
+  name           String
+  description    String?
+  family         String?
+  collection     String?
+  seasonTag      String?
+  variants       ProductVariant[]
+  productGroupId String?
+  productGroup   ProductGroup?    @relation(fields: [productGroupId], references: [id], onDelete: SetNull)
 }
 
 model ProductVariant {
-  id          String      @id @default(cuid())
-  product     Product     @relation(fields: [productId], references: [id], onDelete: Cascade)
-  productId   String
-  unit        String 
-  length      Float?
-  width       Float?
-  thickness   Float?
-  // relations
-  prices      Price[]
-  inventories Inventory[]
-  orderLines  OrderLine[]
-  returnLines ReturnOrderLine[]
+  id                   String                @id @default(cuid())
+  product              Product               @relation(fields: [productId], references: [id], onDelete: Cascade)
+  productId            String
+  unit                 String
+  size                 String?
+  color                String?
+  price                Float @default(0)
+  costPrice            Float @default(0)
+  sku                  String?               @unique
+  stock                Float @default(0)
+  barcode              String?               @unique
+  orderLines           OrderLine[]
+  returnLines          ReturnOrderLine[]
   supplierInvoiceLines SupplierInvoiceLine[]
+  inventoryMovements   InventoryMovement[]
 }
 
-model Price {
-  id              String          @id @default(cuid())
-  productVariant  ProductVariant  @relation(fields: [productVariantId], references: [id], onDelete: Cascade)
-  productVariantId String
-  price           Float
-  priceType       String          @default("retail") 
-  currency        String          @default("EUR")
-}
-
-model Inventory {
-  id              String          @id @default(cuid())
-  productVariant  ProductVariant  @relation(fields: [productVariantId], references: [id], onDelete: Cascade)
-  productVariantId String
-  lotNumber       String?
-  quantity        Float
-  location        String?
-  // relations
-  movements       InventoryMovement[]
+enum InventoryMovementType {
+  SALE
+  PURCHASE
+  RETURN_IN
+  ADJUSTMENT
+  TRANSFER_OUT
+  TRANSFER_IN
 }
 
 model InventoryMovement {
-  id          String    @id @default(cuid())
-  inventory   Inventory @relation(fields: [inventoryId], references: [id])
-  inventoryId String
-  type        String 
-  quantity    Float
-  reason      String?
-  createdAt   DateTime  @default(now())
+  id               String      @id @default(cuid())
+  quantity         Float
+  type             InventoryMovementType
+  reason           String
+  createdAt        DateTime    @default(now())
+  productVariantId String?
+  productVariant   ProductVariant? @relation(fields: [productVariantId], references: [id], onDelete: SetNull)
+  userId           String?
+  user             User?       @relation(fields: [userId], references: [id])
+  stockBatchId     String?
+  stockBatch       StockBatch? @relation(fields: [stockBatchId], references: [id])
 }
 
-
-// --- RETURNS & REFUNDS ---
-
 model ReturnOrder {
-  id                String      @id @default(cuid())
+  id                String            @id @default(cuid())
   reason            String?
   totalRefund       Float
-  createdAt         DateTime    @default(now())
-  // relations
-  originalOrder     CustomerOrder @relation(fields: [originalOrderId], references: [id])
-  originalOrderId   String      @unique
-  processedByUser   User        @relation(fields: [processedByUserId], references: [id])
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+  originalOrder     CustomerOrder     @relation("OriginalOrderForReturn", fields: [originalOrderId], references: [id])
+  originalOrderId   String
+  processedByUser   User              @relation(fields: [processedByUserId], references: [id])
   processedByUserId String
   lines             ReturnOrderLine[]
   refunds           Refund[]
@@ -266,63 +314,57 @@ model ReturnOrder {
 }
 
 model ReturnOrderLine {
-  id                String          @id @default(cuid())
-  returnOrder       ReturnOrder     @relation(fields: [returnOrderId], references: [id])
-  returnOrderId     String
-  productVariant    ProductVariant  @relation(fields: [productVariantId], references: [id])
-  productVariantId  String
-  quantity          Float
-  unitPrice         Float
-  totalPrice        Float
+  id               String         @id @default(cuid())
+  returnOrder      ReturnOrder    @relation(fields: [returnOrderId], references: [id])
+  returnOrderId    String
+  productVariant   ProductVariant @relation(fields: [productVariantId], references: [id])
+  productVariantId String
+  quantity         Float
+  unitPrice        Float
+  totalPrice       Float
 }
 
 model Refund {
-  id                    String      @id @default(cuid())
+  id                    String               @id @default(cuid())
   amount                Float
-  refundDate            DateTime    @default(now())
+  refundDate            DateTime             @default(now())
   method                String
-  // relations
-  invoice               Invoice     @relation(fields: [invoiceId], references: [id])
+  invoice               Invoice              @relation(fields: [invoiceId], references: [id])
   invoiceId             String
-  returnOrder           ReturnOrder @relation(fields: [returnOrderId], references: [id])
-  returnOrderId         String
+  returnOrder           ReturnOrder          @relation(fields: [returnOrderId], references: [id])
+  returnOrderId         String               @unique
   cashRegisterSession   CashRegisterSession? @relation(fields: [cashRegisterSessionId], references: [id])
   cashRegisterSessionId String?
 }
 
-
-// --- CASH REGISTER (POS) ---
-
 enum CashRegisterType {
-  SALES   
-  EXPENSE 
+  SALES
+  EXPENSE
 }
 
 model CashRegister {
-  id        String      @id @default(cuid())
-  name      String      @unique
-  location  String?
-  type      CashRegisterType @default(SALES)
-  // relations
-  sessions  CashRegisterSession[]
+  id            String                @id @default(cuid())
+  name          String                @unique
+  location      String?
+  type          CashRegisterType      @default(SALES)
+  sessions      CashRegisterSession[]
   cashMovements CashMovement[]
 }
 
 model CashRegisterSession {
-  id              String      @id @default(cuid())
+  id              String                    @id @default(cuid())
   status          CashRegisterSessionStatus @default(OPEN)
   openingBalance  Float
   closingBalance  Float?
   expectedBalance Float?
   difference      Float?
-  openedAt        DateTime    @default(now())
+  openedAt        DateTime                  @default(now())
   closedAt        DateTime?
-  // relations
-  cashRegister    CashRegister @relation(fields: [cashRegisterId], references: [id])
+  cashRegister    CashRegister              @relation(fields: [cashRegisterId], references: [id])
   cashRegisterId  String
-  openedByUser    User         @relation("OpenedByUser", fields: [openedByUserId], references: [id])
+  openedByUser    User                      @relation("OpenedByUser", fields: [openedByUserId], references: [id])
   openedByUserId  String
-  closedByUser    User?        @relation("ClosedByUser", fields: [closedByUserId], references: [id])
+  closedByUser    User?                     @relation("ClosedByUser", fields: [closedByUserId], references: [id])
   closedByUserId  String?
   payments        Payment[]
   refunds         Refund[]
@@ -335,20 +377,17 @@ enum CashRegisterSessionStatus {
 }
 
 model CashMovement {
-  id        String            @id @default(cuid())
-  amount    Float
-  type      CashMovementType
-  reason    String
-  createdAt DateTime          @default(now())
-  // relations
-  session         CashRegisterSession? @relation(fields: [sessionId], references: [id])
-  sessionId       String?
-  
-  cashRegister    CashRegister?        @relation(fields: [cashRegisterId], references: [id])
-  cashRegisterId  String?
-
-  user      User              @relation(fields: [userId], references: [id])
-  userId    String
+  id             String               @id @default(cuid())
+  amount         Float
+  type           CashMovementType
+  reason         String
+  createdAt      DateTime             @default(now())
+  session        CashRegisterSession? @relation(fields: [sessionId], references: [id])
+  sessionId      String?
+  cashRegister   CashRegister?        @relation(fields: [cashRegisterId], references: [id])
+  cashRegisterId String?
+  user           User                 @relation(fields: [userId], references: [id])
+  userId         String
 }
 
 enum CashMovementType {
@@ -357,46 +396,42 @@ enum CashMovementType {
   WITHDRAWAL
   TRANSFER_IN
   TRANSFER_OUT
-  ADJUSTMENT // ✅ CORRECTION: Added the missing enum value
+  ADJUSTMENT
 }
 
-// --- SUPPLIER BILLING ---
-
 model Supplier {
-  id        String      @id @default(cuid())
-  name      String      @unique
-  vat       String?
-  category  String?
-  // relations
-  contacts  SupplierContact[]
-  invoices  SupplierInvoice[]
-  payments  SupplierPayment[]
+  id       String            @id @default(cuid())
+  name     String            @unique
+  vat      String?
+  category String?
+  contacts SupplierContact[]
+  invoices SupplierInvoice[]
+  payments SupplierPayment[]
 }
 
 model SupplierContact {
-  id          String    @id @default(cuid())
-  firstName   String
-  lastName    String
-  email       String?
-  phone       String?
-  // relations
-  supplier    Supplier  @relation(fields: [supplierId], references: [id])
-  supplierId  String
+  id         String   @id @default(cuid())
+  firstName  String
+  lastName   String
+  email      String?
+  phone      String?
+  supplier   Supplier @relation(fields: [supplierId], references: [id], onDelete: Cascade)
+  supplierId String
 }
 
 model SupplierInvoice {
-  id            String                    @id @default(cuid())
-  supplier      Supplier                  @relation(fields: [supplierId], references: [id])
+  id            String                      @id @default(cuid())
+  supplier      Supplier                    @relation(fields: [supplierId], references: [id])
   supplierId    String
   invoiceNumber String?
-  status        SupplierInvoiceStatus     @default(UNPAID)
+  status        SupplierInvoiceStatus       @default(UNPAID)
   subtotal      Float
   total         Float
   invoiceDate   DateTime
   dueDate       DateTime
-  // relations
   allocations   SupplierPaymentAllocation[]
   lines         SupplierInvoiceLine[]
+  batches       StockBatch[]
 }
 
 model SupplierInvoiceLine {
@@ -420,21 +455,20 @@ enum SupplierInvoiceStatus {
 }
 
 model SupplierPayment {
-  id          String                    @id @default(uuid()) @db.Uuid
-  supplier    Supplier                  @relation(fields: [supplierId], references: [id])
+  id          String                      @id @default(cuid())
+  supplier    Supplier                    @relation(fields: [supplierId], references: [id])
   supplierId  String
   amount      Float
-  paymentDate DateTime                  @default(now())
+  paymentDate DateTime                    @default(now())
   method      String
-  status      SupplierPaymentStatus     @default(AVAILABLE)
-  // relations
+  status      SupplierPaymentStatus       @default(AVAILABLE)
   allocations SupplierPaymentAllocation[]
 }
 
 model SupplierPaymentAllocation {
   id              String          @id @default(cuid())
   payment         SupplierPayment @relation(fields: [paymentId], references: [id])
-  paymentId       String          @db.Uuid
+  paymentId       String
   invoice         SupplierInvoice @relation(fields: [invoiceId], references: [id])
   invoiceId       String
   amountAllocated Float
@@ -446,4 +480,64 @@ enum SupplierPaymentStatus {
   AVAILABLE
   PARTIALLY_ALLOCATED
   FULLY_ALLOCATED
+}
+
+model ProductGroup {
+  id         String         @id @default(cuid())
+  name       String         @unique
+  category   String?
+  createdAt  DateTime       @default(now())
+  updatedAt  DateTime       @updatedAt
+  archivedAt DateTime?
+  products   Product[]
+  brackets   PriceBracket[]
+  batches    StockBatch[]
+  orderLines OrderLine[]
+
+  @@index([name])
+}
+
+model PriceBracket {
+  id             String       @id @default(cuid())
+  productGroupId String
+  minPrice       Float?
+  maxPrice       Float?
+  suggestedPrice Float
+  label          String?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  productGroup   ProductGroup @relation(fields: [productGroupId], references: [id], onDelete: Cascade)
+  orderLines     OrderLine[]
+
+  @@index([productGroupId])
+}
+
+model StockBatch {
+  id                   String              @id @default(cuid())
+  productGroupId       String
+  brand                String?
+  quantity             Float
+  costPerUnit          Float
+  purchaseDate         DateTime            @default(now())
+  location             String?
+  supplierInvoiceId    String?
+  createdAt            DateTime            @default(now())
+  updatedAt            DateTime            @updatedAt
+  productGroup         ProductGroup        @relation(fields: [productGroupId], references: [id], onDelete: Restrict)
+  inventoryMovements   InventoryMovement[]
+  saleLineConsumptions SaleLineBatch[]
+  supplierInvoice      SupplierInvoice?    @relation(fields: [supplierInvoiceId], references: [id])
+
+  @@index([productGroupId, brand])
+  @@index([quantity])
+}
+
+model SaleLineBatch {
+  id               String     @id @default(cuid())
+  quantityConsumed Float
+  createdAt        DateTime   @default(now())
+  orderLineId      String
+  orderLine        OrderLine  @relation(fields: [orderLineId], references: [id])
+  stockBatchId     String
+  stockBatch       StockBatch @relation(fields: [stockBatchId], references: [id])
 }

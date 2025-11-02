@@ -2,7 +2,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { InvoiceStatus, PaymentStatus } from '@prisma/client';
+import { InvoiceStatus, PaymentStatus, CreditNoteStatus } from '@prisma/client'; // ✅ NEW: Import CreditNoteStatus
 import { CURRENCY_LABEL } from '@/lib/constants';
 
 interface SettlePayload {
@@ -13,6 +13,7 @@ interface SettlePayload {
 
 /**
  * Gère la requête POST pour affecter un paiement ou un avoir à une facture spécifique.
+ * ✅ MODIFIED: Now handles both 'PAYMENT' and 'CREDIT_NOTE' source types.
  */
 export async function POST(
   request: NextRequest,
@@ -70,6 +71,7 @@ export async function POST(
             }
         });
 
+      // ✅ NEW: Logic to handle credit note allocation
       } else if (sourceType === 'CREDIT_NOTE') {
         const creditNote = await tx.creditNote.findUniqueOrThrow({ where: { id: sourceId } });
 
@@ -77,20 +79,23 @@ export async function POST(
           throw new Error(`Le montant à affecter (${amountToAllocate.toFixed(2)})${CURRENCY_LABEL} dépasse le solde de l'avoir (${creditNote.remainingAmount.toFixed(2)})${CURRENCY_LABEL}.`);
         }
 
+        // Create the allocation record linking the credit note to the invoice
         await tx.creditNoteAllocation.create({
           data: { invoiceId: invoiceId, creditNoteId: sourceId, amountAllocated: amountToAllocate },
         });
 
+        // Update the credit note's remaining amount and status
+        const newRemainingAmount = creditNote.remainingAmount - amountToAllocate;
         await tx.creditNote.update({
           where: { id: sourceId },
           data: {
-            remainingAmount: { decrement: amountToAllocate },
-            status: creditNote.remainingAmount - amountToAllocate < 0.01 ? 'FULLY_USED' : 'PARTIALLY_USED'
+            remainingAmount: newRemainingAmount,
+            status: newRemainingAmount < 0.01 ? CreditNoteStatus.FULLY_USED : CreditNoteStatus.PARTIALLY_USED
           },
         });
       }
 
-      // 3. Mettre à jour le statut de la facture
+      // 3. Mettre à jour le statut de la facture (this logic is common to both source types)
       const newTotalAllocated = totalAllocated + amountToAllocate;
       let newStatus: InvoiceStatus = invoice.status;
 

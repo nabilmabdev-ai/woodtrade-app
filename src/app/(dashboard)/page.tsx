@@ -7,6 +7,8 @@ import { useAuth } from '@/hooks/use-auth';
 import { CircleDollarSign, ShoppingCart, TrendingUp, TriangleAlert, AlertCircle, CalendarClock } from 'lucide-react';
 import { CURRENCY_LABEL } from '@/lib/constants';
 
+import CashCardPieChart from './CashCardPieChart';
+
 // --- TYPE DEFINITIONS ---
 interface DashboardStats {
   salesLast7Days: {
@@ -30,6 +32,13 @@ interface PurchasingStats {
   dueThisWeekAmount: number;
 }
 
+
+interface CreditAging {
+  '0-30': number;
+  '31-60': number;
+  '61-90': number;
+  '90+': number;
+}
 
 // --- UI SUB-COMPONENTS ---
 const StatCard = ({ title, value, icon: Icon, color = 'blue' }: { title: string, value: string, icon: React.ElementType, color?: 'blue' | 'red' | 'orange' }) => {
@@ -64,25 +73,46 @@ export default function DashboardPage() {
   const { user } = useAuth();
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [purchasingStats, setPurchasingStats] = useState<PurchasingStats | null>(null);
+  const [dailySales, setDailySales] = useState<{ totalSales: number } | null>(null);
+  const [cashSummary, setCashSummary] = useState<{ cashTotal: number; cardTotal: number } | null>(null);
+  const [creditAging, setCreditAging] = useState<CreditAging | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     const fetchAllStats = async () => {
       try {
-        const [statsResponse, purchasingResponse] = await Promise.all([
+        const [
+          statsResponse,
+          purchasingResponse,
+          dailySalesResponse,
+          cashSummaryResponse,
+          creditAgingResponse,
+        ] = await Promise.all([
           fetch('/api/dashboard/stats'),
-          fetch('/api/dashboard/purchasing-stats')
+          fetch('/api/dashboard/purchasing-stats'),
+          fetch('/api/pos/reports/daily-sales'),
+          fetch('/api/pos/reports/cash-summary'),
+          fetch('/api/pos/reports/credit-aging'),
         ]);
-        
+
         if (!statsResponse.ok) throw new Error('Erreur réseau lors de la récupération des statistiques de ventes.');
         if (!purchasingResponse.ok) throw new Error('Erreur réseau lors de la récupération des statistiques d\'achats.');
+        if (!dailySalesResponse.ok) throw new Error('Erreur réseau lors de la récupération des ventes du jour.');
+        if (!cashSummaryResponse.ok) throw new Error('Erreur réseau lors de la récupération du résumé de caisse.');
+        if (!creditAgingResponse.ok) throw new Error('Erreur réseau lors de la récupération de l\'ancienneté du crédit.');
 
         const statsData = await statsResponse.json();
         const purchasingData = await purchasingResponse.json();
-        
+        const dailySalesData = await dailySalesResponse.json();
+        const cashSummaryData = await cashSummaryResponse.json();
+        const creditAgingData = await creditAgingResponse.json();
+
         setStats(statsData);
         setPurchasingStats(purchasingData);
+        setDailySales(dailySalesData);
+        setCashSummary(cashSummaryData);
+        setCreditAging(creditAgingData);
 
       } catch (err) {
         const error = err as Error;
@@ -129,6 +159,17 @@ export default function DashboardPage() {
           icon={CalendarClock}
           color="orange"
         />
+        <StatCard
+          title="Ventes du jour"
+          value={`${dailySales?.totalSales?.toFixed(2) || 0} ${CURRENCY_LABEL}`}
+          icon={CircleDollarSign}
+        />
+        <StatCard
+          title="Crédit en souffrance"
+          value={`${creditAging ? (creditAging['0-30'] + creditAging['31-60'] + creditAging['61-90'] + creditAging['90+']).toFixed(2) : 0} ${CURRENCY_LABEL}`}
+          icon={TriangleAlert}
+          color="red"
+        />
       </div>
 
       {/* MODIFIED: This grid will now be 1 column on small screens and 2 on large screens */}
@@ -170,6 +211,19 @@ export default function DashboardPage() {
             </ul>
           ) : (
             <p className="text-center text-gray-500 py-4">Aucun produit en stock bas.</p>
+          )}
+        </div>
+        <div className="bg-white p-6 rounded-lg shadow-md">
+          <h2 className="text-xl font-semibold mb-4 flex items-center text-gray-800">
+            Répartition des paiements
+          </h2>
+          {cashSummary && (
+            <CashCardPieChart
+              data={[
+                { name: 'Cash', value: cashSummary.cashTotal },
+                { name: 'Card', value: cashSummary.cardTotal },
+              ]}
+            />
           )}
         </div>
       </div>

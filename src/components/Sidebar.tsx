@@ -1,15 +1,15 @@
 // src/components/Sidebar.tsx
 "use client";
 
-import { useState, Fragment } from 'react'; // <-- NEW: Import Fragment
+import { useState, Fragment } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Transition } from '@headlessui/react'; // <-- NEW: Import Transition
+import { Transition } from '@headlessui/react';
 import {
-  LayoutDashboard, Box, ShoppingCart, Warehouse, FileText, UserCog,
-  Wallet, Undo2, LineChart, Truck, Building, ArrowRightLeft,
-  ChevronsLeft, ChevronsRight, ChevronDown, ChevronUp, Store,
-  GanttChartSquare, ClipboardCheck, ClipboardList, Users, X, // <-- NEW: Import X icon
+  LayoutDashboard, Store, ShoppingCart, Truck, Warehouse, Wallet,
+  Settings, Users, FileText, Undo2, ClipboardCheck, ArrowRightLeft,
+  Building, Box, Layers, ClipboardList, Wrench, LineChart,
+  ChevronsLeft, ChevronsRight, ChevronDown, ChevronUp, X, BarChart, GanttChartSquare, UserCog
 } from 'lucide-react';
 import { useAuth } from '@/hooks/use-auth';
 import * as permissions from '@/lib/permissions';
@@ -30,63 +30,60 @@ interface NavSection {
   isVisible: (role: Role) => boolean;
 }
 
-const navSections: Omit<NavSection, 'isVisible'>[] = [
-  { href: '/', label: 'Tableau de bord', icon: LayoutDashboard },
-  { href: '/pos', label: 'Point de Vente (POS)', icon: Store },
+// --- ✅ NEW, RESTRUCTURED NAVIGATION ---
+const navSections: NavSection[] = [
+  { href: '/', label: 'Tableau de bord', icon: LayoutDashboard, isVisible: () => true },
+  { href: '/pos', label: 'Point de Vente', icon: Store, isVisible: (role) => permissions.canManageCashRegisterSession(role) },
   {
-    label: 'Ventes', icon: ShoppingCart,
+    label: 'Ventes', icon: ShoppingCart, isVisible: (role) => permissions.canViewBilling(role),
     subLinks: [
-      { href: '/customers', label: 'Clients', icon: Users },
       { href: '/sales/orders', label: 'Commandes', icon: ShoppingCart },
-      { href: '/billing/invoices', label: 'Factures', icon: FileText },
-      { href: '/billing/payments', label: 'Paiements', icon: Wallet },
-      { href: '/returns', label: 'Retours / Avoirs', icon: Undo2 },
-      { href: '/billing/reconciliation', label: 'Rapprochement Paiements', icon: ClipboardCheck },
+      { href: '/customers', label: 'Clients', icon: Users },
+      { href: '/billing/invoices', label: 'Factures de Vente', icon: FileText },
+      { href: '/billing/payments', label: 'Paiements Reçus', icon: Wallet },
+      { href: '/returns', label: 'Retours & Avoirs', icon: Undo2 },
+      { href: '/billing/reconciliation', label: 'Rapprochement Client', icon: ClipboardCheck },
+      { href: '/reports/sales', label: 'Rapport des Ventes', icon: BarChart },
     ],
   },
   {
-    label: 'Achats', icon: Truck,
+    label: 'Achats', icon: Truck, isVisible: (role) => permissions.canViewWarehouse(role),
     subLinks: [
+      { href: '/purchasing/invoices', label: 'Factures Fournisseur', icon: FileText },
       { href: '/suppliers', label: 'Fournisseurs', icon: Building },
-      { href: '/purchasing/invoices', label: 'Factures d\'achat', icon: FileText },
-      { href: '/purchasing/payments', label: 'Paiements Fournisseurs', icon: ArrowRightLeft },
-      { href: '/purchasing/reconciliation', label: 'Rapprochement Paiements', icon: ClipboardCheck },
-    ],
-  },
-  {
-    label: 'Produits & Inventaire', icon: Box,
-    subLinks: [
-      { href: '/products', label: 'Produits', icon: Box },
-      { href: '/inventory', label: 'Inventaire', icon: Warehouse },
-    ],
-  },
-  {
-    label: 'Gestion de Caisse', icon: Wallet,
-    subLinks: [
-      { href: '/cash-registers', label: 'Gérer les Caisses', icon: Wallet },
-      { href: '/cash-registers/history', label: 'Historique des Sessions', icon: LineChart },
-    ],
-  },
-  {
-    label: 'Rapports', icon: LineChart,
-    subLinks: [
-      { href: '/reports/sales', label: 'Rapports de Ventes', icon: LineChart },
-      { href: '/pos-reports/cash-statement', label: 'Rapports de Session (Ventes)', icon: LineChart },
-      { href: '/pos-reports/expense-statement', label: 'Relevé de Dépenses', icon: ClipboardList },
+      { href: '/purchasing/payments', label: 'Paiements Émis', icon: ArrowRightLeft },
+      { href: '/purchasing/reconciliation', label: 'Rapprochement Fournisseur', icon: ClipboardCheck },
       { href: '/reports/purchasing-forecast', label: 'Prévisionnel d\'Achats', icon: GanttChartSquare },
     ],
   },
   {
-    label: 'Administration', icon: UserCog,
+    label: 'Inventaire', icon: Warehouse, isVisible: (role) => permissions.canViewWarehouse(role),
+    subLinks: [
+        { href: '/products', label: 'Produits (Catalogue)', icon: Box },
+        { href: '/products/groups', label: 'Groupes de Produits', icon: Layers },
+        { href: '/inventory', label: 'Niveaux de Stock', icon: Warehouse },
+        { href: '/inventory/batches', label: 'Lots de Stock', icon: ClipboardList },
+        { href: '/inventory/adjust', label: 'Ajustements', icon: Wrench },
+        { href: '/inventory/audit', label: 'Audit de Stock', icon: GanttChartSquare },
+    ]
+  },
+  {
+    label: 'Gestion de Caisse', icon: Wallet, isVisible: (role) => permissions.canViewCashRegisters(role),
+    subLinks: [
+      { href: '/cash-registers', label: 'Caisses', icon: Wallet },
+      { href: '/cash-registers/history', label: 'Historique des Sessions', icon: LineChart },
+      { href: '/pos-reports/cash-statement', label: 'Relevé de Session (Z)', icon: FileText },
+      { href: '/pos-reports/expense-statement', label: 'Relevé de Dépenses', icon: ClipboardList },
+    ],
+  },
+  {
+    label: 'Paramètres', icon: Settings, isVisible: (role) => permissions.canViewUsers(role),
     subLinks: [
       { href: '/users', label: 'Utilisateurs & Rôles', icon: UserCog },
     ],
   },
 ];
 
-// ... (Interfaces remain the same)
-
-// NEW: Add props for mobile state
 interface SidebarProps {
   isMobileOpen: boolean;
   setMobileOpen: (isOpen: boolean) => void;
@@ -98,7 +95,11 @@ export default function Sidebar({ isMobileOpen, setMobileOpen }: SidebarProps) {
   const userRole = user?.role as Role;
 
   const [isCollapsed, setIsCollapsed] = useState(false);
-  const [openSections, setOpenSections] = useState<Record<string, boolean>>({ 'Ventes': true, 'Achats': true });
+  const [openSections, setOpenSections] = useState<Record<string, boolean>>(() => {
+    // Automatically open the section that contains the active link on initial load.
+    const activeSection = navSections.find(section => section.subLinks?.some(link => pathname.startsWith(link.href)));
+    return activeSection ? { [activeSection.label]: true } : { 'Ventes': true };
+  });
 
   const toggleSection = (label: string) => {
     setOpenSections(prev => ({ ...prev, [label]: !prev[label] }));
@@ -108,25 +109,7 @@ export default function Sidebar({ isMobileOpen, setMobileOpen }: SidebarProps) {
     return null;
   }
   
-  // Visible only to authorized roles
-  const filteredNavSections = navSections.map(section => {
-    let isVisible = true;
-    if (section.label === 'Administration') isVisible = permissions.canViewUsers(userRole);
-    if (section.label === 'Ventes') isVisible = permissions.canViewBilling(userRole);
-    if (section.label === 'Achats') isVisible = permissions.canViewWarehouse(userRole);
-    if (section.label === 'Gestion de Caisse') isVisible = permissions.canViewCashRegisters(userRole);
-    if (section.label === 'Produits & Inventaire') isVisible = permissions.canViewWarehouse(userRole);
-
-    const subLinks = section.subLinks?.filter(subLink => {
-      if (subLink.href.startsWith('/billing') || subLink.href.startsWith('/returns')) return permissions.canViewBilling(userRole);
-      if (subLink.href.startsWith('/inventory')) return permissions.canViewWarehouse(userRole);
-      if (subLink.href.startsWith('/users')) return permissions.canViewUsers(userRole);
-      if (subLink.href.startsWith('/cash-registers')) return permissions.canViewCashRegisters(userRole);
-      return true; // Default to visible if no specific rule
-    });
-
-    return { ...section, isVisible, subLinks };
-  }).filter(section => section.isVisible && (section.href || (section.subLinks && section.subLinks.length > 0)));
+  const filteredNavSections = navSections.filter(section => section.isVisible(userRole));
 
   const SidebarContent = () => (
     <div className={`bg-gray-800 text-white flex flex-col h-full transition-all duration-300 ${isCollapsed ? 'w-20' : 'w-64'}`}>
@@ -135,7 +118,6 @@ export default function Sidebar({ isMobileOpen, setMobileOpen }: SidebarProps) {
           <Truck className={`w-8 h-8 text-blue-400 transition-transform duration-300 ${isCollapsed ? 'transform scale-110' : 'mr-2'}`} />
           {!isCollapsed && ( <span className="text-2xl font-bold">WoodTrade</span> )}
         </div>
-        {/* NEW: Close button for mobile overlay */}
         <button onClick={() => setMobileOpen(false)} className="lg:hidden p-2 -mr-2">
             <X className="h-6 w-6"/>
         </button>
@@ -196,35 +178,15 @@ export default function Sidebar({ isMobileOpen, setMobileOpen }: SidebarProps) {
 
   return (
     <>
-      {/* --- DESKTOP SIDEBAR (hidden on mobile) --- */}
       <aside className="hidden lg:flex flex-shrink-0">
         <SidebarContent />
       </aside>
-
-      {/* --- MOBILE SIDEBAR (overlay) --- */}
       <Transition show={isMobileOpen} as={Fragment}>
         <div className="fixed inset-0 flex z-40 lg:hidden" role="dialog" aria-modal="true">
-          <Transition.Child
-            as={Fragment}
-            enter="transition-opacity ease-linear duration-300"
-            enterFrom="opacity-0"
-            enterTo="opacity-100"
-            leave="transition-opacity ease-linear duration-300"
-            leaveFrom="opacity-100"
-            leaveTo="opacity-0"
-          >
+          <Transition.Child as={Fragment} enter="transition-opacity ease-linear duration-300" enterFrom="opacity-0" enterTo="opacity-100" leave="transition-opacity ease-linear duration-300" leaveFrom="opacity-100" leaveTo="opacity-0">
             <div className="fixed inset-0 bg-black bg-opacity-60" onClick={() => setMobileOpen(false)} />
           </Transition.Child>
-
-          <Transition.Child
-            as={Fragment}
-            enter="transition ease-in-out duration-300 transform"
-            enterFrom="-translate-x-full"
-            enterTo="translate-x-0"
-            leave="transition ease-in-out duration-300 transform"
-            leaveFrom="translate-x-0"
-            leaveTo="-translate-x-full"
-          >
+          <Transition.Child as={Fragment} enter="transition ease-in-out duration-300 transform" enterFrom="-translate-x-full" enterTo="translate-x-0" leave="transition ease-in-out duration-300 transform" leaveFrom="translate-x-0" leaveTo="-translate-x-full">
             <div className="relative flex-1 flex flex-col max-w-xs w-full">
               <SidebarContent />
             </div>
